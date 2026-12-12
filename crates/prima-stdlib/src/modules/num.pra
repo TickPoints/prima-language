@@ -46,3 +46,156 @@ pub fn fibonacci(n: Integer) -> Integer {
     }
     b;
 }
+
+/// `n!` for `n >= 0`, exact (the result widens to `Integer` as needed).
+///
+/// ```pra
+/// import num;
+/// println(num::factorial(5));
+/// // expect: 120
+/// ```
+pub fn factorial(n: Integer) -> Result<Integer, String> {
+    if n < 0 {
+        return Err("factorial: n must be >= 0");
+    }
+    let out = 1;
+    let i = 2;
+    while i <= n {
+        out = out * i;
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// The binomial coefficient `C(n, k)` for `0 <= k <= n`, exact.
+///
+/// ```pra
+/// import num;
+/// println(num::binomial(10, 3));
+/// // expect: 120
+/// ```
+pub fn binomial(n: Integer, k: Integer) -> Result<Integer, String> {
+    if n < 0 || k < 0 || k > n {
+        return Err("binomial: require 0 <= k <= n");
+    }
+    let out = 1;
+    let i = 1;
+    while i <= k {
+        out = out * (n - k + i) / i;
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// All positive divisors of `n > 0`, ascending.
+///
+/// ```pra
+/// import num;
+/// println(num::divisors(12));
+/// // expect: [1, 2, 3, 4, 6, 12]
+/// ```
+pub fn divisors(n: Integer) -> Result<Array<Integer>, String> {
+    if n <= 0 {
+        return Err("divisors: n must be > 0");
+    }
+    let out = [];
+    let i = 1;
+    while i <= (n / i).truncated() {
+        if n % i == 0 {
+            let q = (n / i).truncated();
+            out.push(i);
+            if i != q {
+                out.push(q);
+            }
+        }
+        i += 1;
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// The floor of the non-negative square root of `n`.
+///
+/// ```pra
+/// import num;
+/// println(num::integer_sqrt(17));
+/// // expect: 4
+/// ```
+pub fn integer_sqrt(n: Integer) -> Result<Integer, String> {
+    if n < 0 {
+        return Err("integer_sqrt: n must be >= 0");
+    }
+    let mut lo = 0;
+    let mut hi = n;
+    let mut ans = 0;
+    while lo <= hi {
+        let mid = ((lo + hi) / 2).truncated();
+        if mid * mid <= n {
+            ans = mid;
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    Ok(ans)
+}
+
+/// `true` when `n` is a perfect square (`n < 0` is `false`).
+///
+/// ```pra
+/// import num;
+/// println(num::is_square(49));
+/// // expect: true
+/// ```
+pub fn is_square(n: Integer) -> Bool {
+    if n < 0 {
+        return false;
+    }
+    let r = integer_sqrt(n).unwrap();
+    r * r == n
+}
+
+/// Number of `1` bits in the non-negative binary representation of `n`.
+///
+/// ```pra
+/// import num;
+/// println(num::bit_count(255));
+/// // expect: 8
+/// ```
+pub fn bit_count(n: Integer) -> Result<Integer, String> {
+    if n < 0 {
+        return Err("bit_count: n must be >= 0");
+    }
+    let digits = to_base(n, 2);
+    let out = 0;
+    let i = 0;
+    while i < digits.len() {
+        if digits.char_at(i).unwrap() == '1' {
+            out += 1;
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// A uniform random `F64` in `[a, b)`; requires finite bounds with `a <= b`.
+///
+/// ```pra
+/// import num;
+/// let x = num::random_float(0.0, 1.0);
+/// println(x >= 0.0 && x < 1.0);
+/// // expect: true
+/// ```
+@builtin
+pub fn random_float(a: F64, b: F64) -> F64;
+
+/// A uniformly chosen element of a non-empty array.
+///
+/// ```pra
+/// import num;
+/// let x = num::random_choice([1, 2, 3]);
+/// println(x >= 1 && x <= 3);
+/// // expect: true
+/// ```
+@builtin
+pub fn random_choice(values: Array<Value>) -> Result<Value, String>;

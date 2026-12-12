@@ -2,6 +2,25 @@ use prima_runtime::check::{check_path_checked, check_src, check_src_checked};
 use tempfile::TempDir;
 
 #[test]
+fn from_import_binds_names_for_the_checker() {
+    prima_stdlib::init();
+    let (errors, _) = check_src_checked("from stats import mean;\nlet x = mean([1.0, 2.0]);");
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn annotated_try_unwraps_result() {
+    let (errors, _) = check_src_checked(
+        "fn f() -> Result<Bool, String> { Ok(true) }\n\
+         fn g() -> Result<Bool, String> {\n\
+             let b: Bool = f()?;\n\
+             Ok(b)\n\
+         }",
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
 fn type_mismatch_f64_expr() {
     let errs = check_src("let x: F64 = sqrt(2)");
     assert_eq!(errs.len(), 1);

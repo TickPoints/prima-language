@@ -640,7 +640,7 @@ pub(crate) fn normalize_insert(idx: i64, len: usize) -> Option<usize> {
 /// Remainder for the `%` operator (spec §11.4 elementwise Mod): exact for integers, f64 otherwise.
 pub(crate) fn number_mod(x: &Number, y: &Number) -> Result<Number, RuntimeError> {
     if y.is_zero() {
-        return crate::error::type_err("modulo by zero");
+        return Err(crate::error::RuntimeError::ModuloByZero);
     }
     if let (Some(a), Some(b)) = (x.as_bigint(), y.as_bigint()) {
         return Ok(Number::Integer(Box::new(a % b)));

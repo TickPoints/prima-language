@@ -107,7 +107,7 @@ enum Command {
         #[arg(long)]
         test: bool,
         /// With `--test`: also execute each doc block and compare to its `// expect:` line.
-        #[arg(long)]
+        #[arg(long, requires = "test")]
         run: bool,
     },
     /// Create a new project skeleton in `<name>/` (spec §20).
@@ -209,12 +209,19 @@ pub(crate) fn read_src(file: &Path) -> Result<String> {
 fn run_file(file: &Path) -> Result<ExitCode> {
     let source = read_src(file)?;
     // Root-file syntax errors render as rustc-style diagnostics (spec §16.4).
-    if let Err(errors) = prima_syntax::parse(&source) {
-        diagnostics::report_syntax_errors(file, &source, &errors);
+    let (_, syntax_errors, parse_warnings) = parse_checked(&source);
+    if !syntax_errors.is_empty() {
+        diagnostics::report_syntax_errors(file, &source, &syntax_errors);
         return Ok(ExitCode::FAILURE);
     }
     let mut ev = Evaluator::new();
-    match ev.eval_file(file) {
+    let result = ev.eval_file(file);
+    // Warnings are part of the diagnostic channel for both `check` and `run` (spec §16.5):
+    // parse warnings (W0007) and evaluator warnings (W0005 overloads) are merged here.
+    let mut warnings = parse_warnings;
+    warnings.extend(ev.warnings().iter().cloned());
+    diagnostics::report_warnings(file, &source, &warnings);
+    match result {
         Ok(()) => Ok(ExitCode::SUCCESS),
         Err(e) => {
             diagnostics::report_runtime_error(file, &source, &e);

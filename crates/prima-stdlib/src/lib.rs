@@ -45,6 +45,9 @@ pub fn init() {
     {
         prima_runtime::stdlib::register_module_source("num", include_str!("modules/num.pra"));
         prima_runtime::stdlib::register_module_source("mem", include_str!("modules/mem.pra"));
+        prima_runtime::stdlib::register_module_source("iter", include_str!("modules/iter.pra"));
+        prima_runtime::stdlib::register_module_source("text", include_str!("modules/text.pra"));
+        prima_runtime::stdlib::register_module_source("ops", include_str!("modules/ops.pra"));
         // builtin-class method modules (spec §18.1): the `class` definitions the runtime loads
         // lazily when a builtin value method is called, and that `prima doc --stdlib` lists
         // offline (spec §20).

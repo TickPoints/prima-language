@@ -14,7 +14,19 @@ pub fn render_number(n: &Number) -> String {
         Number::Rational(r) => format!("\\frac{{{}}}{{{}}}", r.numer(), r.denom()),
         Number::Real(Real::F64(f)) => f.to_string(),
         Number::Real(Real::F32(f)) => f.to_string(),
-        Number::Complex(c) => format!("{} + {}i", render_number(&c.re), render_number(&c.im)),
+        Number::Complex(c) => {
+            if c.re.is_zero() {
+                if c.im.is_one() {
+                    "\\i".into()
+                } else {
+                    format!("{}i", render_number(&c.im))
+                }
+            } else if c.im.is_zero() {
+                render_number(&c.re)
+            } else {
+                format!("{} + {}i", render_number(&c.re), render_number(&c.im))
+            }
+        }
         Number::I8(v) => v.to_string(),
         Number::I16(v) => v.to_string(),
         Number::I32(v) => v.to_string(),
@@ -35,11 +47,23 @@ pub fn render_number(n: &Number) -> String {
 pub fn render_number_text(n: &Number) -> String {
     match n {
         Number::Rational(r) => format!("({})/({})", r.numer(), r.denom()),
-        Number::Complex(c) => format!(
-            "{} + {}i",
-            render_number_text(&c.re),
-            render_number_text(&c.im)
-        ),
+        Number::Complex(c) => {
+            if c.re.is_zero() {
+                if c.im.is_one() {
+                    "i".into()
+                } else {
+                    format!("{}i", render_number_text(&c.im))
+                }
+            } else if c.im.is_zero() {
+                render_number_text(&c.re)
+            } else {
+                format!(
+                    "{} + {}i",
+                    render_number_text(&c.re),
+                    render_number_text(&c.im)
+                )
+            }
+        }
         _ => render_number(n),
     }
 }

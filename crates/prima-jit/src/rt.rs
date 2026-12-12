@@ -186,16 +186,12 @@ pub unsafe extern "C" fn pj_fill_f64(dst: *mut f64, count: usize, val: f64) {
     }
 }
 
-/// The language's integer modulo (sign follows the divisor), matching `number_mod`. The JIT only
-/// calls this with a non-zero divisor (it deopts on zero).
+/// The language's integer remainder: truncated `%` (sign follows the dividend), matching
+/// `number_mod` and the AST/VM. `checked_rem` also handles `i64::MIN % -1` (result `0`) instead of
+/// trapping; the JIT only calls this with a non-zero divisor (it deopts on zero).
 #[unsafe(no_mangle)]
 pub extern "C" fn pj_i64_rem(a: i64, b: i64) -> i64 {
-    let r = a % b;
-    if r != 0 && (r < 0) != (b < 0) {
-        r + b
-    } else {
-        r
-    }
+    a.checked_rem(b).unwrap_or(0)
 }
 
 /// Host-provided cancellation predicate (spec §16): the runtime registers

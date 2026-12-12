@@ -132,12 +132,15 @@ pub(crate) fn check_imports(
         }
 
         // Qualified access binds the module path (or its alias) to the module's exported names.
+        // `from` imports also record the exports under the full path so a later `import *` scan
+        // can bind every public name.
         let prefix = match &import.kind {
             ImportKind::Namespace {
                 alias: Some(alias), ..
             } => vec![alias.value.clone()],
-            ImportKind::Namespace { path, .. } => path.iter().map(|s| s.value.clone()).collect(),
-            ImportKind::From { .. } => continue,
+            ImportKind::Namespace { path, .. } | ImportKind::From { path, .. } => {
+                path.iter().map(|s| s.value.clone()).collect()
+            }
         };
         modules.insert(prefix, exports);
     }
@@ -153,7 +156,7 @@ fn read_module(path: &Path) -> Option<ModuleExports> {
 }
 
 /// Collect declared top-level item names and the `pub` subset (spec §15.2).
-fn collect_exports(program: &Program) -> ModuleExports {
+pub(crate) fn collect_exports(program: &Program) -> ModuleExports {
     let mut exports = ModuleExports::default();
     for stmt in &program.stmts {
         match stmt {

@@ -1,312 +1,16 @@
-//! `stats` module (spec §18.4 / appendix B.3): descriptive statistics, rank correlation, and the
-//! Normal/Uniform/Exponential/Binomial/Poisson distributions. Distribution constructors return a
-//! descriptor `Dict` (`"kind"` + named f64 parameters); `pdf`/`cdf`/`quantile`/`sample` consume it.
-//!
-//! Only `prima_core` + `std` are used. The PRNG is a self-contained xorshift64 (spec §18.3 note:
-//! no external `rand` dependency); normal samples use Box–Muller, discrete samples use inverse-CDF.
+//! Probability distributions (Normal/Uniform/Exponential/Binomial/Poisson) and their sampling
+//! machinery: distribution descriptors, `pdf`/`cdf`/inverse-CDF, special functions, and the
+//! self-contained PRNG.
 
-use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::f64::consts::{PI, SQRT_2};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use prima_core::{Number, Real, Value, ValueKey};
-use prima_runtime::args::Args;
-use prima_runtime::builtin;
+use prima_core::{Value, ValueKey};
 use prima_runtime::{Evaluator, RuntimeError};
 
-fn arity(args: &[Value], n: usize, fname: &str) -> Result<(), RuntimeError> {
-    Args::new(fname, args).exact(n)
-}
-
-/// A numeric argument converted to `f64` (spec §B.3: stats are computed in f64).
-fn f64_arg(args: &[Value], i: usize, fname: &str) -> Result<f64, RuntimeError> {
-    Args::new(fname, args).real(i)
-}
-
-/// A numeric-array argument converted to `Vec<f64>`.
-fn data_arg(args: &[Value], i: usize, fname: &str) -> Result<Vec<f64>, RuntimeError> {
-    Args::new(fname, args).f64_array(i)
-}
-
-/// Wrap an `f64` as a `Value::Number`.
-fn num(v: f64) -> Value {
-    Value::Number(Number::Real(Real::F64(v)))
-}
-
-fn mean_of(d: &[f64]) -> f64 {
-    d.iter().sum::<f64>() / d.len() as f64
-}
-
-fn sorted(d: &[f64]) -> Vec<f64> {
-    let mut s = d.to_vec();
-    s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
-    s
-}
-
-fn nonempty(d: &[f64], fname: &str) -> Result<(), RuntimeError> {
-    if d.is_empty() {
-        Err(RuntimeError::Type(format!(
-            "`{fname}` expects non-empty data"
-        )))
-    } else {
-        Ok(())
-    }
-}
-
-/// Sample variance (n − 1 denominator, spec §B.3); `len` must be ≥ 2.
-fn sample_variance(d: &[f64]) -> f64 {
-    let m = mean_of(d);
-    d.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (d.len() - 1) as f64
-}
-
-/// Type-7 quantile: linear interpolation between the closest ranks (spec §B.3).
-fn data_quantile(d: &[f64], q: f64) -> f64 {
-    let s = sorted(d);
-    let h = (s.len() as f64 - 1.0) * q;
-    let lo = h.floor() as usize;
-    let hi = h.ceil() as usize;
-    let frac = h - h.floor();
-    s[lo] + frac * (s[hi] - s[lo])
-}
-
-/// Average ranks (midranks) of the data, ties sharing the mean of their ranks (spec §B.3).
-fn ranks(d: &[f64]) -> Vec<f64> {
-    let mut idx: Vec<usize> = (0..d.len()).collect();
-    idx.sort_by(|&a, &b| d[a].partial_cmp(&d[b]).unwrap_or(Ordering::Equal));
-    let mut r = vec![0.0; d.len()];
-    let mut i = 0usize;
-    while i < idx.len() {
-        let mut j = i + 1;
-        while j < idx.len() && d[idx[j]] == d[idx[i]] {
-            j += 1;
-        }
-        // Ranks are 1-based positions i+1..=j; the tied block shares their average.
-        let avg = ((i + 1) as f64 + j as f64) / 2.0;
-        for r in r.iter_mut().take(j).skip(i) {
-            *r = avg;
-        }
-        i = j;
-    }
-    r
-}
-
-/// Register the `stats` `@builtin` implementations (spec §18.4 / appendix B.3). Each `@builtin`
-/// declaration in the embedded `stats.pra` signature module binds to the implementation registered
-/// under its fully-qualified `stats::<name>` key (spec §18.4).
-pub fn register() {
-    builtin!("stats::mean", mean);
-    builtin!("stats::median", median);
-    builtin!("stats::mode", mode);
-    builtin!("stats::variance", variance);
-    builtin!("stats::std", std_dev);
-    builtin!("stats::quantile", quantile);
-    builtin!("stats::percentile", percentile);
-    builtin!("stats::range", range);
-    builtin!("stats::min", min_val);
-    builtin!("stats::max", max_val);
-    builtin!("stats::cov", cov);
-    builtin!("stats::corr", corr);
-    builtin!("stats::spearman", spearman);
-    builtin!("stats::Normal", normal_dist);
-    builtin!("stats::Uniform", uniform_dist);
-    builtin!("stats::Exponential", exponential_dist);
-    builtin!("stats::Binomial", binomial_dist);
-    builtin!("stats::Poisson", poisson_dist);
-    builtin!("stats::pdf", pdf);
-    builtin!("stats::cdf", cdf);
-    builtin!("stats::sample", sample);
-}
-
-fn mean(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
-    arity(args, 1, "stats::mean")?;
-    let d = data_arg(args, 0, "stats::mean")?;
-    nonempty(&d, "stats::mean")?;
-    Ok(num(mean_of(&d)))
-}
-
-fn median(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
-    arity(args, 1, "stats::median")?;
-    let d = data_arg(args, 0, "stats::median")?;
-    nonempty(&d, "stats::median")?;
-    let s = sorted(&d);
-    let n = s.len();
-    let v = if n % 2 == 1 {
-        s[n / 2]
-    } else {
-        0.5 * (s[n / 2 - 1] + s[n / 2])
-    };
-    Ok(num(v))
-}
-
-fn mode(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
-    arity(args, 1, "stats::mode")?;
-    let d = data_arg(args, 0, "stats::mode")?;
-    nonempty(&d, "stats::mode")?;
-    let s = sorted(&d);
-    let mut best_val = s[0];
-    let mut best_cnt = 0usize;
-    let mut i = 0usize;
-    while i < s.len() {
-        let mut j = i + 1;
-        while j < s.len() && s[j] == s[i] {
-            j += 1;
-        }
-        // Strict `>` keeps the lowest value on ties (data is ascending).
-        if j - i > best_cnt {
-            best_cnt = j - i;
-            best_val = s[i];
-        }
-        i = j;
-    }
-    Ok(num(best_val))
-}
-
-fn variance(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
-    arity(args, 1, "stats::variance")?;
-    let d = data_arg(args, 0, "stats::variance")?;
-    if d.len() < 2 {
-        return Err(RuntimeError::Type(
-            "`stats::variance` needs at least 2 data points".into(),
-        ));
-    }
-    Ok(num(sample_variance(&d)))
-}
-
-fn std_dev(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
-    arity(args, 1, "stats::std")?;
-    let d = data_arg(args, 0, "stats::std")?;
-    if d.len() < 2 {
-        return Err(RuntimeError::Type(
-            "`stats::std` needs at least 2 data points".into(),
-        ));
-    }
-    Ok(num(sample_variance(&d).sqrt()))
-}
-
-/// `stats::quantile` is overloaded (spec §B.3): `quantile(data, q)` interpolates ranks for a data
-/// array, while `quantile(dist, p)` is the inverse CDF of a distribution descriptor.
-fn quantile(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
-    arity(args, 2, "stats::quantile")?;
-    match args.first() {
-        Some(Value::Array(_)) => quantile_data(args),
-        Some(Value::Dict(_)) => quantile_dist(args),
-        _ => Err(RuntimeError::Type(
-            "`stats::quantile` first argument must be a data array or a distribution descriptor"
-                .into(),
-        )),
-    }
-}
-
-fn quantile_data(args: &[Value]) -> Result<Value, RuntimeError> {
-    let d = data_arg(args, 0, "stats::quantile")?;
-    nonempty(&d, "stats::quantile")?;
-    let q = f64_arg(args, 1, "stats::quantile")?;
-    if !(0.0..=1.0).contains(&q) {
-        return Err(RuntimeError::Domain(format!(
-            "`stats::quantile` q must be in [0, 1], got {q}"
-        )));
-    }
-    Ok(num(data_quantile(&d, q)))
-}
-
-fn percentile(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
-    arity(args, 2, "stats::percentile")?;
-    let d = data_arg(args, 0, "stats::percentile")?;
-    nonempty(&d, "stats::percentile")?;
-    let p = f64_arg(args, 1, "stats::percentile")?;
-    if !(0.0..=100.0).contains(&p) {
-        return Err(RuntimeError::Domain(format!(
-            "`stats::percentile` p must be in [0, 100], got {p}"
-        )));
-    }
-    Ok(num(data_quantile(&d, p / 100.0)))
-}
-
-fn range(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
-    arity(args, 1, "stats::range")?;
-    let d = data_arg(args, 0, "stats::range")?;
-    nonempty(&d, "stats::range")?;
-    Ok(num(max_of(&d) - min_of(&d)))
-}
-
-fn min_of(d: &[f64]) -> f64 {
-    d.iter().copied().fold(f64::INFINITY, f64::min)
-}
-
-fn max_of(d: &[f64]) -> f64 {
-    d.iter().copied().fold(f64::NEG_INFINITY, f64::max)
-}
-
-fn min_val(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
-    arity(args, 1, "stats::min")?;
-    let d = data_arg(args, 0, "stats::min")?;
-    nonempty(&d, "stats::min")?;
-    Ok(num(min_of(&d)))
-}
-
-fn max_val(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
-    arity(args, 1, "stats::max")?;
-    let d = data_arg(args, 0, "stats::max")?;
-    nonempty(&d, "stats::max")?;
-    Ok(num(max_of(&d)))
-}
-
-/// Pair of numeric arrays of equal length, length ≥ 2.
-fn pair_arg(args: &[Value], fname: &str) -> Result<(Vec<f64>, Vec<f64>), RuntimeError> {
-    let x = data_arg(args, 0, fname)?;
-    let y = data_arg(args, 1, fname)?;
-    if x.len() != y.len() {
-        return Err(RuntimeError::Type(format!(
-            "`{fname}` expects equally sized arrays"
-        )));
-    }
-    if x.len() < 2 {
-        return Err(RuntimeError::Type(format!(
-            "`{fname}` needs at least 2 data points"
-        )));
-    }
-    Ok((x, y))
-}
-
-/// Pearson correlation coefficient of two series (spec §B.3).
-fn pearson(x: &[f64], y: &[f64]) -> f64 {
-    let mx = mean_of(x);
-    let my = mean_of(y);
-    let cov: f64 = x
-        .iter()
-        .zip(y)
-        .map(|(a, b)| (a - mx) * (b - my))
-        .sum::<f64>()
-        / (x.len() - 1) as f64;
-    let sx = sample_variance(x).sqrt();
-    let sy = sample_variance(y).sqrt();
-    cov / (sx * sy)
-}
-
-fn cov(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
-    arity(args, 2, "stats::cov")?;
-    let (x, y) = pair_arg(args, "stats::cov")?;
-    let mx = mean_of(&x);
-    let my = mean_of(&y);
-    let s: f64 = x.iter().zip(&y).map(|(a, b)| (a - mx) * (b - my)).sum();
-    Ok(num(s / (x.len() - 1) as f64))
-}
-
-fn corr(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
-    arity(args, 2, "stats::corr")?;
-    let (x, y) = pair_arg(args, "stats::corr")?;
-    Ok(num(pearson(&x, &y)))
-}
-
-fn spearman(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
-    arity(args, 2, "stats::spearman")?;
-    let (x, y) = pair_arg(args, "stats::spearman")?;
-    Ok(num(pearson(&ranks(&x), &ranks(&y))))
-}
-
-// ——————————————————————————————— distributions ———————————————————————————————
+use super::args::{arity, f64_arg, num};
 
 /// Build a distribution descriptor `Dict` (spec §B.3): a `"kind"` string plus named f64 parameters.
 fn dist_dict(kind: &str, params: &[(&str, f64)]) -> Value {
@@ -356,7 +60,7 @@ fn param(params: &HashMap<String, f64>, name: &str) -> f64 {
     params.get(name).copied().unwrap_or(0.0)
 }
 
-fn normal_dist(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
+pub(super) fn normal_dist(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
     arity(args, 2, "stats::Normal")?;
     let mu = f64_arg(args, 0, "stats::Normal")?;
     let sigma = f64_arg(args, 1, "stats::Normal")?;
@@ -368,7 +72,7 @@ fn normal_dist(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeErro
     Ok(dist_dict("normal", &[("mu", mu), ("sigma", sigma)]))
 }
 
-fn uniform_dist(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
+pub(super) fn uniform_dist(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
     arity(args, 2, "stats::Uniform")?;
     let a = f64_arg(args, 0, "stats::Uniform")?;
     let b = f64_arg(args, 1, "stats::Uniform")?;
@@ -380,7 +84,7 @@ fn uniform_dist(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeErr
     Ok(dist_dict("uniform", &[("a", a), ("b", b)]))
 }
 
-fn exponential_dist(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
+pub(super) fn exponential_dist(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
     arity(args, 1, "stats::Exponential")?;
     let lambda = f64_arg(args, 0, "stats::Exponential")?;
     if lambda <= 0.0 {
@@ -391,7 +95,7 @@ fn exponential_dist(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, Runtim
     Ok(dist_dict("exponential", &[("lambda", lambda)]))
 }
 
-fn binomial_dist(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
+pub(super) fn binomial_dist(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
     arity(args, 2, "stats::Binomial")?;
     let n = f64_arg(args, 0, "stats::Binomial")?;
     let p = f64_arg(args, 1, "stats::Binomial")?;
@@ -408,7 +112,7 @@ fn binomial_dist(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeEr
     Ok(dist_dict("binomial", &[("n", n), ("p", p)]))
 }
 
-fn poisson_dist(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
+pub(super) fn poisson_dist(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
     arity(args, 1, "stats::Poisson")?;
     let lambda = f64_arg(args, 0, "stats::Poisson")?;
     if lambda <= 0.0 {
@@ -419,7 +123,7 @@ fn poisson_dist(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeErr
     Ok(dist_dict("poisson", &[("lambda", lambda)]))
 }
 
-fn pdf(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
+pub(super) fn pdf(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
     arity(args, 2, "stats::pdf")?;
     let (kind, params) = dist_arg(args, 0, "stats::pdf")?;
     let x = f64_arg(args, 1, "stats::pdf")?;
@@ -458,7 +162,7 @@ fn pdf(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
     Ok(num(v))
 }
 
-fn cdf(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
+pub(super) fn cdf(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
     arity(args, 2, "stats::cdf")?;
     let (kind, params) = dist_arg(args, 0, "stats::cdf")?;
     let x = f64_arg(args, 1, "stats::cdf")?;
@@ -503,7 +207,7 @@ fn cdf(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
 }
 
 /// Inverse CDF for a distribution descriptor (spec §B.3); `p` must lie in `[0, 1]`.
-fn quantile_dist(args: &[Value]) -> Result<Value, RuntimeError> {
+pub(super) fn quantile_dist(args: &[Value]) -> Result<Value, RuntimeError> {
     let (kind, params) = dist_arg(args, 0, "stats::quantile")?;
     let p = f64_arg(args, 1, "stats::quantile")?;
     if !(0.0..=1.0).contains(&p) {
@@ -552,7 +256,7 @@ fn quantile_dist(args: &[Value]) -> Result<Value, RuntimeError> {
     Ok(num(v))
 }
 
-fn sample(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
+pub(super) fn sample(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
     arity(args, 2, "stats::sample")?;
     let (kind, params) = dist_arg(args, 0, "stats::sample")?;
     let n = f64_arg(args, 1, "stats::sample")?;

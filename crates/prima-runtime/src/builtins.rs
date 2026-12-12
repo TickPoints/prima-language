@@ -210,6 +210,21 @@ impl Builtin {
         )
     }
 
+    /// Builtins that must receive an array argument **whole** instead of entering the implicit
+    /// broadcast path (spec §11.4): the collection helpers (`len`/`sum`/…, appendix B.1) and the
+    /// `Some`/`Ok`/`Err` value constructors (spec §16.1). Broadcasting an `Ok(array)` would try to
+    /// map the constructor over numeric elements and reject the array.
+    pub fn takes_array_whole(self) -> bool {
+        self.is_collection()
+            || matches!(
+                self,
+                Builtin::Collapse("Some")
+                    | Builtin::Collapse("None")
+                    | Builtin::Collapse("Ok")
+                    | Builtin::Collapse("Err")
+            )
+    }
+
     /// Collection convenience functions take their array argument **whole** — the implicit-broadcast
     /// path (spec §11.4) must not split the array for `len`/`sum`/`sorted`/… (spec appendix B.1).
     pub fn is_collection(self) -> bool {

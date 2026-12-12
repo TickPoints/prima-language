@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use prima_core::{Number, Real, Value};
 use prima_runtime::args::Args;
 use prima_runtime::builtin;
+use prima_runtime::error::ValueProblem;
 use prima_runtime::{Evaluator, RuntimeError};
 
 fn arity(args: &[Value], n: usize, fname: &str) -> Result<(), RuntimeError> {
@@ -47,7 +48,31 @@ fn time_now(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> 
 fn time_sleep(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
     arity(args, 1, "time::sleep")?;
     let secs = number_arg(args, 0, "time::sleep")?;
-    std::thread::sleep(std::time::Duration::from_secs_f64(secs.to_f64_lossy()));
+    let v = secs.to_f64_lossy();
+    if !v.is_finite() {
+        return Err(RuntimeError::invalid(
+            "time::sleep".into(),
+            ValueProblem::MustBeFinite,
+        ));
+    }
+    if v < 0.0 {
+        return Err(RuntimeError::invalid(
+            "time::sleep".into(),
+            ValueProblem::MustBeNonNegative,
+        ));
+    }
+    // `Duration::from_secs_f64` panics above its capacity; keep the duration well inside u64
+    // seconds so a hostile value becomes a normal diagnostic instead of a process abort.
+    if v > 1.0e12 {
+        return Err(RuntimeError::invalid(
+            "time::sleep".into(),
+            ValueProblem::ExceedsLimit {
+                value: format!("{v} seconds"),
+                limit: "1e12 seconds".into(),
+            },
+        ));
+    }
+    std::thread::sleep(std::time::Duration::from_secs_f64(v));
     Ok(Value::Nil)
 }
 

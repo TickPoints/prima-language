@@ -8,6 +8,32 @@ fn eval(src: &str) -> Value {
     Evaluator::new().eval_value(src).expect("eval failed")
 }
 
+fn eval_err(src: &str) -> prima_runtime::RuntimeError {
+    prima_stdlib::init();
+    Evaluator::new()
+        .eval_value(src)
+        .expect_err("expected a runtime error")
+}
+
+#[test]
+fn sleep_rejects_negative_nan_and_huge_values_without_panicking() {
+    assert!(
+        eval_err("import time;\ntime::sleep(-1.0)")
+            .code()
+            .starts_with('R')
+    );
+    assert!(
+        eval_err("import time;\ntime::sleep(0.0/0.0)")
+            .code()
+            .starts_with('R')
+    );
+    assert!(
+        eval_err("import time;\ntime::sleep(1e300)")
+            .code()
+            .starts_with('R')
+    );
+}
+
 #[test]
 fn sys_path_join_uses_separator() {
     let v = eval("import sys::path;\nsys::path::join(\"a\", \"b\")");

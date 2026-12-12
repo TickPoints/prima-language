@@ -1,0 +1,16 @@
+// iter module (spec §18.6 extension): array/collection algorithms, all pure Prima.
+import iter;
+
+println(iter::chunks([1, 2, 3, 4, 5], 2));      // → [[1, 2], [3, 4], [5]]
+println(iter::windows([1, 2, 3, 4], 2));         // → [[1, 2], [2, 3], [3, 4]]
+println(iter::flatten([1, [2, 3], 4]));          // → [1, 2, 3, 4]
+println(iter::flatten_deep([1, [2, [3, 4]]]));   // → [1, 2, 3, 4]
+println(iter::unique([3, 1, 3, 2, 1]));          // → [3, 1, 2]
+println(iter::dedup([1, 1, 2, 2, 1]));           // → [1, 2, 1]
+println(iter::rotate_left([1, 2, 3, 4], 1));     // → [2, 3, 4, 1]
+println(iter::rotate_right([1, 2, 3, 4], 1));    // → [4, 1, 2, 3]
+println(iter::take([1, 2, 3, 4], 2));            // → [1, 2]
+println(iter::drop([1, 2, 3, 4], 2));            // → [3, 4]
+println(iter::binary_search([1, 3, 5, 7], 5));   // → 2
+println(iter::permutations([1, 2], 2));          // → [[1, 2], [2, 1]]
+println(iter::combinations([1, 2, 3], 2));       // → [[1, 2], [1, 3], [2, 3]]

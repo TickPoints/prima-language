@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-12
+
+### Added
+
+- `iter` and `text` standard-library modules: chunks/windows/flatten/unique/dedup/rotations,
+  binary search, permutations/combinations, and text wrapping/truncation/indentation/slugging,
+  edit distance, palindrome checks, and whitespace normalization. All are pure Prima and ship with
+  runnable `///` examples.
+- Exact integer helpers in `num` (`factorial`, `binomial`, `divisors`, `integer_sqrt`, `is_square`,
+  `bit_count`), bounded randomness (`random_float`, `random_choice`), and `math` utilities
+  (`clamp`, `lerp`, `smoothstep`, `deg2rad`, `rad2deg`, `is_close`).
+- Read-only builtin-class helpers: `Array::slice/concat/repeat`, `Dict::get_or/merge/invert`,
+  `Set::to_array/is_empty/new`, `Dict::new`, `Tuple::to_array`, `Option::ok_or`,
+  `Result::ok/err`.
+- `prima doc --stdlib --test [--run]` now validates every embedded stdlib module; class-member
+  docs with fenced examples render as their own sections instead of being flattened.
+
+### Fixed
+
+- `String::ljust`/`rjust` no longer hang on an empty fill; multi-character fills use one character
+  and honor the requested width.
+- `time::sleep` rejects negative, non-finite, and absurdly large durations instead of panicking.
+- SVG output escapes quotes in attributes, preventing attribute injection through plot colors.
+- `linalg::eigen` rejects non-symmetric input instead of silently using the symmetric solver;
+  shape errors report `R0004`/`R0014`.
+- `Set::new`/`Dict::new` and associated calls to builtin classes load their `core::<class>` module
+  correctly.
+- Loop semantics match the AST across VM/JIT: range bounds and steps are evaluated once, negative
+  steps use the correct exit test, loop variables are block-scoped, and the `1..n` closed form is
+  fixed. Global assignments in compiled functions fall back rather than creating a shadow local.
+- Integer remainder matches the AST on all paths (including `i64::MIN % -1` and negative operands),
+  JIT negation deopts on `i64::MIN`, and F64 modulo by zero reports `R0005`.
+- `Ok`/`Some` accept array values, `Char` supports equality/ordering, complex equality is defined
+  (ordering is rejected), char range patterns match, and string indexing is consistent between
+  AST and VM.
+- `prima check` binds `from ... import` names and unwraps `Result`/`Option` through `?`; `prima run`
+  now emits parser/evaluator warnings (including `W0005`).
+- Negative square roots keep complex/symbolic results instead of collapsing to `NaN`, and
+  `try_f64` reports an error for non-real roots.
+
+### Changed
+
+- Runtime errors from `ValueProblem` validation now map to the specific codes (`R0003`, `R0004`,
+  `R0005`, `R0014`) instead of all reporting `R0011`.
+- The doctest engine lives in `prima-runtime::doctest`; the CLI is a thin reporter.
+- Internal modularization: `number`, `lexer`, `parser/stmt`, `error`, `plot`, `stats`,
+  `check/names`, and `jit_fn` are split into focused submodules with unchanged public paths.
+
 ## [0.7.3] - 2026-11-28
 
 ### Added

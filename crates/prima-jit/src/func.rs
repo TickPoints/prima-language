@@ -321,6 +321,11 @@ fn emit_op(b: &mut FunctionBuilder, c: &mut Ctx, op: &IrOp, index: usize) {
         }
         IrOp::IntNeg { dst, src } => {
             let x = get(b, c, *src);
+            // `i64::MIN` has no positive i64; deopt so the interpreter widens to exact BigInt
+            // instead of silently wrapping (matches checked add/sub/mul).
+            let min = b.ins().iconst(types::I64, i64::MIN);
+            let is_min = b.ins().icmp(IntCC::Equal, x, min);
+            guard(b, c, is_min);
             let r = b.ins().ineg(x);
             set(b, c, *dst, r);
         }
@@ -589,7 +594,14 @@ fn float_bin(b: &mut FunctionBuilder, c: &mut Ctx, x: Value, y: Value, op: Float
         FloatOp::Sub => b.ins().fsub(x, y),
         FloatOp::Mul => b.ins().fmul(x, y),
         FloatOp::Div => b.ins().fdiv(x, y),
-        FloatOp::Rem => call_ret(b, c.module, c.func.f64_rem, &[x, y]),
+        FloatOp::Rem => {
+            // The AST rejects a zero divisor for every numeric layer (spec §6.2); deopt to it
+            // instead of producing IEEE NaN.
+            let zero = b.ins().f64const(0.0);
+            let is_zero = b.ins().fcmp(FloatCC::Equal, y, zero);
+            guard(b, c, is_zero);
+            call_ret(b, c.module, c.func.f64_rem, &[x, y])
+        }
     }
 }
 

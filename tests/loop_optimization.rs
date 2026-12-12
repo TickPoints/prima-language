@@ -19,9 +19,18 @@ fn run_src(src: &str) -> String {
 
 #[test]
 fn sum_1_to_100_closed_form() {
+    // The range end is exclusive: 1..100 sums 1..=99.
     assert_eq!(
         eval("let s = 0;\nfor i in 1..100 { s += i }\ns"),
-        prima_core::Value::Number(Number::from(5050))
+        prima_core::Value::Number(Number::from(4950))
+    );
+}
+
+#[test]
+fn sum_1_to_5_closed_form_matches_the_loop() {
+    assert_eq!(
+        eval("let s = 0;\nfor i in 1..5 { s += i }\ns"),
+        prima_core::Value::Number(Number::from(10))
     );
 }
 

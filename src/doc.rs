@@ -30,6 +30,10 @@ pub fn run(
 ) -> anyhow::Result<ExitCode> {
     let mut out = String::new();
     if stdlib {
+        // `--test` validates the embedded modules and exits; it does not render Markdown.
+        if test {
+            return doctest::run_stdlib_doc_tests(run);
+        }
         for (module_path, source) in prima_runtime::stdlib::all_module_sources() {
             out.push_str(&render_module(&module_path, source, &module_path));
         }
@@ -221,20 +225,17 @@ fn render_definition(stmt: &Stmt, is_pub: bool) -> String {
             out.push_str("class ");
             out.push_str(&name.value);
             out.push_str("`\n\n");
+            let mut extra = String::new();
             for member in members {
+                let mut signature = String::new();
                 match &member.kind {
                     ClassMemberKind::Field { name: fname, ty } => {
-                        out.push_str("- field `");
-                        fmt::format_visibility(member.vis, &mut out);
-                        out.push_str(&fname.value);
-                        out.push_str(": ");
-                        fmt::format_type(ty, &mut out);
-                        out.push('`');
-                        if let Some(docs) = &member.docs {
-                            out.push_str(" — ");
-                            out.push_str(&docs.text().replace('\n', " "));
-                        }
-                        out.push('\n');
+                        signature.push_str("field `");
+                        fmt::format_visibility(member.vis, &mut signature);
+                        signature.push_str(&fname.value);
+                        signature.push_str(": ");
+                        fmt::format_type(ty, &mut signature);
+                        signature.push('`');
                     }
                     ClassMemberKind::Method {
                         name: mname,
@@ -242,20 +243,40 @@ fn render_definition(stmt: &Stmt, is_pub: bool) -> String {
                         ret,
                         ..
                     } => {
-                        out.push_str("- method `");
-                        fmt::format_visibility(member.vis, &mut out);
-                        out.push_str(&mname.value);
-                        fmt::format_params(params, &mut out);
-                        fmt::format_ret(ret, &mut out);
-                        out.push('`');
-                        if let Some(docs) = &member.docs {
-                            out.push_str(" — ");
-                            out.push_str(&docs.text().replace('\n', " "));
-                        }
-                        out.push('\n');
+                        signature.push_str("method `");
+                        fmt::format_visibility(member.vis, &mut signature);
+                        signature.push_str(&mname.value);
+                        fmt::format_params(params, &mut signature);
+                        fmt::format_ret(ret, &mut signature);
+                        signature.push('`');
                     }
                 }
+                out.push_str("- ");
+                out.push_str(&signature);
+                let block_docs = member
+                    .docs
+                    .as_ref()
+                    .is_some_and(|docs| docs.text().contains('\n') || docs.text().contains("```"));
+                if let Some(docs) = &member.docs
+                    && !block_docs
+                {
+                    out.push_str(" — ");
+                    out.push_str(&docs.text().replace('\n', " "));
+                }
+                out.push('\n');
+                // Multi-line member docs (and fenced examples) need their own block; flattening
+                // them onto the list line would destroy the code fences (spec §20).
+                if let Some(docs) = &member.docs
+                    && block_docs
+                {
+                    extra.push_str("\n#### ");
+                    extra.push_str(&signature);
+                    extra.push_str("\n\n");
+                    extra.push_str(&render_doc(docs));
+                    extra.push('\n');
+                }
             }
+            out.push_str(&extra);
         }
         Stmt::Let { pat, type_ann, .. } => {
             out.push_str("## `");

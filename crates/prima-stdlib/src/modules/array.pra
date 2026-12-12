@@ -28,6 +28,63 @@ class Array {
     pub fn copy(self) -> Array<Value> @builtin(O2) {
         [e for e in self]
     },
+    /// A Python-style `[start, end)` slice; negative indices count from the end and bounds clamp.
+    ///
+    /// ```pra
+    /// println([10, 20, 30, 40].slice(1, 3));
+    /// // expect: [20, 30]
+    /// ```
+    pub fn slice(self, start: Integer, end: Integer) -> Array<Value> {
+        let n = self.len();
+        let mut s = start;
+        if s < 0 {
+            s += n;
+        }
+        if s < 0 {
+            s = 0;
+        }
+        if s > n {
+            s = n;
+        }
+        let mut e = end;
+        if e < 0 {
+            e += n;
+        }
+        if e < 0 {
+            e = 0;
+        }
+        if e > n {
+            e = n;
+        }
+        if s >= e {
+            return [];
+        }
+        self[s..e]
+    },
+    /// Concatenate `other` after `self`, returning a new array.
+    ///
+    /// ```pra
+    /// println([1, 2].concat([3, 4]));
+    /// // expect: [1, 2, 3, 4]
+    /// ```
+    pub fn concat(self, other: Array<Value>) -> Array<Value> {
+        self + other
+    },
+    /// A new array containing `self` repeated `n` times (`n <= 0` is empty).
+    ///
+    /// ```pra
+    /// println([1, 2].repeat(2));
+    /// // expect: [1, 2, 1, 2]
+    /// ```
+    pub fn repeat(self, n: Integer) -> Array<Value> {
+        let out = [];
+        let i = 0;
+        while i < n {
+            out = out + self;
+            i += 1;
+        }
+        out
+    },
     /// Append `value` to the end of `self`.
     pub fn push(self, value: Value) -> Nil @builtin,
     /// Remove and return the last element, or `None` when empty.

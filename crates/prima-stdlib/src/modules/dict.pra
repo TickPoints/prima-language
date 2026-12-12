@@ -8,6 +8,12 @@
 
 /// An unordered key → value mapping with hashable keys (spec §11.6); mutating methods write back.
 class Dict {
+    /// A new empty dict.
+    pub fn new() -> Self {
+        let d = { "": false };
+        d.remove("");
+        d
+    },
     /// Returns the number of entries in `self`.
     pub fn len(self) -> Integer @builtin,
     /// The value for `key`, or `None` when absent.
@@ -23,6 +29,55 @@ class Dict {
     /// A shallow copy of `self`.
     pub fn copy(self) -> Dict @builtin(O2) {
         { k: self[k] for k in self }
+    },
+    /// The value for `key`, or `default` when absent (unlike `get`, which returns `Option`).
+    ///
+    /// ```pra
+    /// let d = { "a": 1 };
+    /// println(d.get_or("a", 0), d.get_or("b", 0));
+    /// // expect: 1 0
+    /// ```
+    pub fn get_or(self, key: Value, default: Value) -> Value {
+        if self.contains(key) {
+            return self[key];
+        }
+        default
+    },
+    /// A new dict with `other`'s entries merged over a copy of `self`.
+    ///
+    /// ```pra
+    /// let d = { "a": 1 }.merge({ "b": 2 });
+    /// println(d.len());
+    /// // expect: 2
+    /// ```
+    pub fn merge(self, other: Dict) -> Dict {
+        let out = self.copy();
+        let keys = other.keys();
+        let i = 0;
+        while i < keys.len() {
+            let k = keys[i];
+            out[k] = other[k];
+            i += 1;
+        }
+        out
+    },
+    /// A new dict with keys and values swapped; repeated values keep the later key.
+    ///
+    /// ```pra
+    /// let d = { "a": 1, "b": 2 }.invert();
+    /// println(d[1], d[2]);
+    /// // expect: a b
+    /// ```
+    pub fn invert(self) -> Dict {
+        let keys = self.keys();
+        let out = Dict::new();
+        let i = 0;
+        while i < keys.len() {
+            let k = keys[i];
+            out[self[k]] = k;
+            i += 1;
+        }
+        out
     },
     /// Insert or replace `key` with `value`.
     pub fn insert(self, key: Value, value: Value) -> Nil @builtin,

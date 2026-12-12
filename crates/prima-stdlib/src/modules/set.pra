@@ -8,8 +8,18 @@
 
 /// A deduplicated collection of hashable elements (spec §11.6); mutating methods write back.
 class Set {
+    /// A new empty set.
+    pub fn new() -> Self {
+        let s = {0};
+        s.discard(0);
+        s
+    },
     /// Returns the number of elements in `self`.
     pub fn len(self) -> Integer @builtin,
+    /// Returns `true` when `self` has no elements.
+    pub fn is_empty(self) -> Bool {
+        self.len() == 0
+    },
     /// Returns `true` when `value` is an element.
     pub fn contains(self, value: Value) -> Bool @builtin,
     /// The union of `self` and `other`.
@@ -30,6 +40,15 @@ class Set {
     pub fn isdisjoint(self, other: Set) -> Bool @builtin,
     /// A shallow copy of `self`.
     pub fn copy(self) -> Set @builtin,
+    /// The elements of `self` as an array, in canonical order.
+    ///
+    /// ```pra
+    /// println({1, 2, 3}.to_array());
+    /// // expect: [1, 2, 3]
+    /// ```
+    pub fn to_array(self) -> Array<Value> {
+        [x for x in self]
+    },
     /// Insert `value`.
     pub fn add(self, value: Value) -> Nil @builtin,
     /// Remove `value`; errors when absent (R0013).

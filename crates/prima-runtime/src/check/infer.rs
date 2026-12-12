@@ -100,7 +100,25 @@ pub(crate) fn infer(expr: &Expr, sigs: &HashMap<String, Vec<Signature>>) -> Stri
             operand,
         } => infer(operand, sigs),
         ExprKind::Unary { op: UnOp::Not, .. } => "Bool".into(),
-        ExprKind::Try(inner) => infer(inner, sigs),
+        ExprKind::Try(inner) => match &inner.kind {
+            // `?` unwraps `Result<T, E>`/`Option<T>`; for a known call return the inner type so an
+            // annotated `let b: T = f()?` is accepted (spec §16.3).
+            ExprKind::Call { callee, .. } => {
+                if let ExprKind::Path { segments } = &callee.kind
+                    && let Some(candidates) = lookup_call_signature(segments, sigs)
+                    && let Some(sig) = candidates.first()
+                {
+                    match &sig.ret {
+                        Some(Type::Result(ok, _)) | Some(Type::Option(ok)) => {
+                            return type_name(ok);
+                        }
+                        _ => {}
+                    }
+                }
+                "unknown".into()
+            }
+            _ => "unknown".into(),
+        },
         ExprKind::Binary { op, lhs, rhs } => match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul => {
                 let l = infer(lhs, sigs);
@@ -164,6 +182,11 @@ pub(crate) fn combine_numeric(l: &str, r: &str) -> &'static str {
 
 /// Whether the annotation accepts the inferred type (exact-layer constraints decidable at compile time only).
 pub(crate) fn annot_accepts(t: &Type, inf: &str) -> bool {
+    // An unresolvable expression type is permissive (same rule as `assignable`): false positives
+    // are worse than a missed check. `Expr` stays symbolic and is still checked.
+    if inf == "unknown" {
+        return true;
+    }
     match t {
         Type::Integer => matches!(inf, "Integer" | "Rational" | "Complex"),
         Type::Rational => matches!(inf, "Integer" | "Rational"),

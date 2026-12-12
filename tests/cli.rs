@@ -283,6 +283,47 @@ fn doc_stdlib_outputs_module_docs() {
 }
 
 #[test]
+fn doc_stdlib_test_reports_blocks() {
+    // `--stdlib --test` must validate the embedded modules, not silently render Markdown.
+    Command::cargo_bin("prima")
+        .unwrap()
+        .args(["doc", "--stdlib", "--test"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("passed"))
+        .stdout(predicate::str::contains("failed"));
+}
+
+#[test]
+fn doc_stdlib_run_requires_test() {
+    Command::cargo_bin("prima")
+        .unwrap()
+        .args(["doc", "--stdlib", "--run"])
+        .assert()
+        .failure();
+}
+
+#[test]
+fn doc_class_member_example_keeps_fence_lines() {
+    let mut file = std::env::temp_dir();
+    file.push(format!("prima_docmember_{}.pra", std::process::id()));
+    std::fs::write(
+        &file,
+        "class Demo {\n    /// Splits text.\n    ///\n    /// ```pra\n    /// let s = \"a,b\".split(\",\");\n    /// println(s);\n    /// // expect: [a, b]\n    /// ```\n    pub fn split(self, sep: String) -> Array<String> @builtin,\n}\n",
+    )
+    .unwrap();
+    Command::cargo_bin("prima")
+        .unwrap()
+        .arg("doc")
+        .arg(&file)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("```pra\n"))
+        .stdout(predicate::str::contains("Splits text."));
+    let _ = std::fs::remove_file(&file);
+}
+
+#[test]
 fn doc_writes_markdown_to_output_file() {
     let mut out = std::env::temp_dir();
     out.push(format!("prima_doc_{}.md", std::process::id()));
@@ -314,6 +355,25 @@ fn doc_comment_renders_in_doc_output() {
         .success()
         .stdout(predicate::str::contains("Adds two integers."))
         .stdout(predicate::str::contains("Returns the sum."));
+    let _ = std::fs::remove_file(&file);
+}
+
+#[test]
+fn run_emits_overload_warning() {
+    let mut file = std::env::temp_dir();
+    file.push(format!("prima_warn_{}.pra", std::process::id()));
+    std::fs::write(
+        &file,
+        "class V { pub x: F64 }\nimpl ops::Add for V { fn add(self, rhs) -> V { V { x: self.x } } }\nlet a = V { x: 1 };\na + a;\n",
+    )
+    .unwrap();
+    Command::cargo_bin("prima")
+        .unwrap()
+        .arg("run")
+        .arg(&file)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("W0005"));
     let _ = std::fs::remove_file(&file);
 }
 

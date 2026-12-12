@@ -68,3 +68,88 @@ pub fn poly_roots(a: Array<F64>) -> Array<Complex>;
 /// early when it terminates exactly.
 @builtin
 pub fn continued_fraction(x: F64, n: Integer) -> Array<Integer>;
+
+/// Clamp `x` to the inclusive range `[lo, hi]`; `lo > hi` is an error.
+///
+/// ```pra
+/// import math;
+/// println(math::clamp(5.0, 0.0, 3.0));
+/// // expect: 3
+/// ```
+pub fn clamp(x: F64, lo: F64, hi: F64) -> Result<F64, String> {
+    if lo > hi {
+        return Err("clamp: lo must be <= hi");
+    }
+    if x < lo {
+        return Ok(lo);
+    }
+    if x > hi {
+        return Ok(hi);
+    }
+    Ok(x)
+}
+
+/// Linear interpolation `a + (b - a) * t`.
+///
+/// ```pra
+/// import math;
+/// println(math::lerp(0.0, 10.0, 0.5));
+/// // expect: 5
+/// ```
+pub fn lerp(a: F64, b: F64, t: F64) -> F64 {
+    a + (b - a) * t
+}
+
+/// Smooth Hermite interpolation from `edge0` to `edge1`, clamped to `[0, 1]`.
+pub fn smoothstep(edge0: F64, edge1: F64, x: F64) -> F64 {
+    if edge0 == edge1 {
+        if x < edge0 {
+            return 0.0;
+        }
+        return 1.0;
+    }
+    let t = (x - edge0) / (edge1 - edge0);
+    if t <= 0.0 {
+        return 0.0;
+    }
+    if t >= 1.0 {
+        return 1.0;
+    }
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Convert degrees to radians.
+///
+/// ```pra
+/// import math;
+/// println(math::deg2rad(180.0));
+/// // expect: 3.141592653589793
+/// ```
+pub fn deg2rad(deg: F64) -> F64 {
+    deg * 3.141592653589793 / 180.0
+}
+
+/// Convert radians to degrees.
+pub fn rad2deg(rad: F64) -> F64 {
+    rad * 180.0 / 3.141592653589793
+}
+
+/// Relative/absolute tolerance comparison: `|a-b| <= abs_tol + rel_tol*max(|a|,|b|)`.
+/// Negative tolerances return `false`.
+///
+/// ```pra
+/// import math;
+/// println(math::is_close(1.0, 1.0 + 1e-12, 1e-9, 0.0));
+/// // expect: true
+/// ```
+pub fn is_close(a: F64, b: F64, rel_tol: F64, abs_tol: F64) -> Bool {
+    if rel_tol < 0.0 || abs_tol < 0.0 {
+        return false;
+    }
+    let diff = abs(a - b);
+    let mut scale = abs(a);
+    if abs(b) > scale {
+        scale = abs(b);
+    }
+    diff <= abs_tol + rel_tol * scale
+}

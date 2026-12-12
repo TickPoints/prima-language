@@ -878,8 +878,8 @@ impl Evaluator {
         }
     }
 
-    /// Closed form for an arithmetic sum (spec §10/§19.1): `for i in 0..n { acc += i }` → `n(n-1)/2`,
-    /// `for i in 1..n { acc += i }` → `n(n+1)/2` (the 5050 result of the spec §19.1 example).
+    /// Closed form for an arithmetic sum (spec §10/§19.1): the range end is exclusive, so
+    /// `for i in 0..n { acc += i }` → `n(n-1)/2` and `for i in 1..n { acc += i }` → `(n-1)n/2`.
     pub(crate) fn try_arithmetic_sum(
         &mut self,
         env: &EnvRef,
@@ -910,19 +910,17 @@ impl Evaluator {
         let end = self.eval_to_i64(env, &range.1)?;
         // Exact closed form (the loop accumulates exact `BigInt` sums, so the closed form must be
         // exact too — computed in `BigInt`, never a wrapped i64 product).
-        let sum = if start == 0 && end > 0 {
+        let sum = if (start == 0 || start == 1) && end > 0 {
             let e = BigInt::from(end);
             (&e * (&e - 1u8)) / 2u8
-        } else if start == 1 && end >= 1 {
-            let e = BigInt::from(end);
-            (&e * (&e + 1u8)) / 2u8
         } else {
             return Ok(None);
         };
-        let prev = env
-            .borrow()
-            .get_value(&acc)
-            .unwrap_or(Value::Number(Number::from(0)));
+        // Only optimize an existing accumulator; `for i in 0..n { s += i }` with an unbound `s`
+        // must keep the AST's free-symbol/undefined behavior (spec §12.2).
+        let Some(prev) = env.borrow().get_value(&acc) else {
+            return Ok(None);
+        };
         let merged = self.eval_binary(
             BinOp::Add,
             prev,

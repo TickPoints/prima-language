@@ -1,0 +1,12 @@
+// text module (spec §18.6 extension): Unicode-scalar text utilities, all pure Prima.
+import text;
+
+println(text::wrap("the quick brown fox", 10));                       // → [the quick, brown fox]
+println(text::truncate("hello world", 8, "..."));                     // → hello...
+println(text::indent("a", "> "));                                     // → > a
+println(text::dedent("    a"));                                       // → a
+println(text::slugify("Hello, World!"));                              // → hello-world
+println(text::levenshtein("kitten", "sitting"));                      // → 3
+println(text::is_palindrome("A man, a plan, a canal: Panama"));       // → true
+println(text::normalize_whitespace("  a   b\tc "));                   // → a b c
+println(text::word_count("one two  three"));                          // → 3

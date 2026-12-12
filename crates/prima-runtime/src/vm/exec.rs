@@ -484,9 +484,19 @@ impl Evaluator {
                                             )
                                             .into());
                                         }
-                                        vm.stack.push(Value::Number(Number::Small(p % q)));
+                                        vm.stack.push(Value::Number(Number::Small(
+                                            p.checked_rem(*q).unwrap_or(0),
+                                        )));
                                     }
                                     (Number::Real(Real::F64(p)), Number::Real(Real::F64(q))) => {
+                                        if *q == 0.0 {
+                                            let span = frame_span(frame);
+                                            return Err(crate::error::attach_span(
+                                                RuntimeError::ModuloByZero,
+                                                span,
+                                            )
+                                            .into());
+                                        }
                                         vm.stack
                                             .push(Value::Number(Number::Real(Real::F64(p % q))));
                                     }

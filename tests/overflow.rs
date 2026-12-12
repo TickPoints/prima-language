@@ -85,12 +85,12 @@ fn closed_form_sum_matches_the_real_loop() {
 
 #[test]
 fn closed_form_start_one_sum_is_exact_beyond_i64() {
-    // `1..n` closed form is n(n+1)/2; at n = 5e9 it exceeds i64::MAX.
+    // The exclusive `1..n` closed form is (n-1)n/2; at n = 5e9 it exceeds i64::MAX.
     let v = eval("let s = 0;\nfor i in 1..5000000000 { s += i }\ns").expect("eval failed");
     assert_eq!(
         v,
         Value::Number(Number::Integer(Box::new(
-            "12500000002500000000".parse().unwrap()
+            "12499999997500000000".parse().unwrap()
         )))
     );
 }

@@ -264,3 +264,9 @@ fn char_tuple_option_result() {
     assert_eq!(eval("Ok(9).value_or(0)"), n(9));
     assert_eq!(eval("Err(\"x\").value_or(0)"), n(0));
 }
+
+#[test]
+fn empty_set_and_dict_constructors() {
+    assert_eq!(eval("Set::new().len()"), n(0));
+    assert_eq!(eval("Dict::new().len()"), n(0));
+}

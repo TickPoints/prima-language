@@ -630,7 +630,7 @@ impl Evaluator {
                     {
                         return Ok(v);
                     }
-                    return crate::error::type_err("division by zero");
+                    return Err(crate::error::RuntimeError::DivisionByZero);
                 }
                 let r = x / y;
                 // `fraction := false` (spec §13.3): the division result drops to F64.
@@ -742,6 +742,14 @@ impl Evaluator {
                     _ => return crate::error::type_err("cannot order sets"),
                 }));
             }
+            (Value::Number(Number::Complex(x)), Value::Number(Number::Complex(y))) => {
+                let eq = x == y;
+                return Ok(Value::Bool(match op {
+                    BinOp::Eq => eq,
+                    BinOp::Ne => !eq,
+                    _ => return crate::error::type_err("cannot order complex numbers"),
+                }));
+            }
             _ => {}
         }
         let ord = match (a, b) {
@@ -773,6 +781,17 @@ impl Evaluator {
                 return Ok(Value::Bool(match op {
                     BinOp::Eq => x == y,
                     BinOp::Ne => x != y,
+                    _ => false,
+                }));
+            }
+            (Value::Char(x), Value::Char(y)) => {
+                return Ok(Value::Bool(match op {
+                    BinOp::Eq => x == y,
+                    BinOp::Ne => x != y,
+                    BinOp::Lt => x < y,
+                    BinOp::Le => x <= y,
+                    BinOp::Gt => x > y,
+                    BinOp::Ge => x >= y,
                     _ => false,
                 }));
             }

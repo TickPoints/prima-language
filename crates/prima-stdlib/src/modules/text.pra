@@ -1,0 +1,283 @@
+//! `text`: small text utilities (wrapping, truncation, indentation, slugs, edit distance,
+//! palindromes, whitespace normalization). Pure Prima; all operations count Unicode scalar values,
+//! not bytes, and never panic on empty input.
+
+/// Split `text` into whitespace-separated words (runs of whitespace collapse).
+fn split_words(text: String) -> Array<String> {
+    let out = [];
+    let mut cur = "";
+    let i = 0;
+    while i < text.len() {
+        let c = text.char_at(i).unwrap();
+        if c.is_space() {
+            if cur.len() > 0 {
+                out.push(cur);
+                cur = "";
+            }
+        } else {
+            cur = cur.push(to_string(c));
+        }
+        i += 1;
+    }
+    if cur.len() > 0 {
+        out.push(cur);
+    }
+    out
+}
+
+/// Number of leading ASCII spaces on `line`.
+fn leading_spaces(line: String) -> Integer {
+    let i = 0;
+    while i < line.len() {
+        if line.char_at(i).unwrap() == ' ' {
+            i += 1;
+        } else {
+            return i;
+        }
+    }
+    i
+}
+
+/// Greedy word wrap to `width` characters per line; words longer than `width` stay whole.
+///
+/// ```pra
+/// import text;
+/// println(text::wrap("the quick brown fox", 10));
+/// // expect: [the quick, brown fox]
+/// ```
+pub fn wrap(text: String, width: Integer) -> Result<Array<String>, String> {
+    if width < 1 {
+        return Err("wrap: width must be >= 1");
+    }
+    let words = split_words(text);
+    if words.len() == 0 {
+        return Ok([]);
+    }
+    let out = [];
+    let mut line = "";
+    let i = 0;
+    while i < words.len() {
+        let w = words[i];
+        if line.len() == 0 {
+            line = w;
+        } else if line.len() + 1 + w.len() <= width {
+            line = line.push(" ").push(w);
+        } else {
+            out.push(line);
+            line = w;
+        }
+        i += 1;
+    }
+    if line.len() > 0 {
+        out.push(line);
+    }
+    Ok(out)
+}
+
+/// Truncate `text` to at most `max` characters, appending `ellipsis` when shortened.
+///
+/// ```pra
+/// import text;
+/// println(text::truncate("hello world", 8, "..."));
+/// // expect: hello...
+/// ```
+pub fn truncate(text: String, max: Integer, ellipsis: String) -> Result<String, String> {
+    if max < 0 {
+        return Err("truncate: max must be >= 0");
+    }
+    if text.len() <= max {
+        return Ok(text);
+    }
+    if max == 0 {
+        return Ok("");
+    }
+    if ellipsis.len() >= max {
+        return Ok(ellipsis.substring(0, max));
+    }
+    Ok(text.substring(0, max - ellipsis.len()).push(ellipsis))
+}
+
+/// Prefix every non-empty line with `prefix`.
+///
+/// ```pra
+/// import text;
+/// println(text::indent("a", "> "));
+/// // expect: > a
+/// ```
+pub fn indent(text: String, prefix: String) -> String {
+    let lines = text.splitlines();
+    let out = [];
+    let i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        if line.len() > 0 {
+            out.push(prefix.push(line));
+        } else {
+            out.push(line);
+        }
+        i += 1;
+    }
+    "\n".join(out)
+}
+
+/// Remove the common leading spaces shared by all non-empty lines.
+///
+/// ```pra
+/// import text;
+/// println(text::dedent("    a"));
+/// // expect: a
+/// ```
+pub fn dedent(text: String) -> String {
+    let lines = text.splitlines();
+    let mut min = -1;
+    let i = 0;
+    while i < lines.len() {
+        if lines[i].len() > 0 {
+            let n = leading_spaces(lines[i]);
+            if min < 0 || n < min {
+                min = n;
+            }
+        }
+        i += 1;
+    }
+    if min <= 0 {
+        return text;
+    }
+    let out = [];
+    let j = 0;
+    while j < lines.len() {
+        let line = lines[j];
+        if line.len() == 0 {
+            out.push(line);
+        } else {
+            out.push(line.substring(min, line.len()));
+        }
+        j += 1;
+    }
+    "\n".join(out)
+}
+
+/// Lowercase ASCII slug: alphanumeric runs become `a-z0-9`, everything else becomes `-`.
+///
+/// ```pra
+/// import text;
+/// println(text::slugify("Hello, World!"));
+/// // expect: hello-world
+/// ```
+pub fn slugify(text: String) -> String {
+    let mut out = "";
+    let mut pending = false;
+    let i = 0;
+    while i < text.len() {
+        let c = text.char_at(i).unwrap();
+        let code = c.code();
+        let ascii_alnum = (code >= 48 && code <= 57)
+            || (code >= 65 && code <= 90)
+            || (code >= 97 && code <= 122);
+        if ascii_alnum {
+            if pending && out.len() > 0 {
+                out = out.push("-");
+            }
+            out = out.push(to_string(c.to_lower()));
+            pending = false;
+        } else if out.len() > 0 {
+            pending = true;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Levenshtein edit distance between `a` and `b` (Unicode scalar values).
+///
+/// ```pra
+/// import text;
+/// println(text::levenshtein("kitten", "sitting"));
+/// // expect: 3
+/// ```
+pub fn levenshtein(a: String, b: String) -> Integer {
+    let ac = [c for c in a];
+    let bc = [c for c in b];
+    let m = ac.len();
+    let n = bc.len();
+    let mut prev = [k for k in range(0, n + 1)];
+    let i = 1;
+    while i <= m {
+        let mut cur = [0 for k in range(0, n + 1)];
+        cur[0] = i;
+        let j = 1;
+        while j <= n {
+            let mut cost = 1;
+            if ac[i - 1] == bc[j - 1] {
+                cost = 0;
+            }
+            let del = prev[j] + 1;
+            let ins = cur[j - 1] + 1;
+            let sub = prev[j - 1] + cost;
+            let mut best = del;
+            if ins < best {
+                best = ins;
+            }
+            if sub < best {
+                best = sub;
+            }
+            cur[j] = best;
+            j += 1;
+        }
+        prev = cur;
+        i += 1;
+    }
+    prev[n]
+}
+
+/// `true` when `text` reads the same forwards and backwards, ignoring non-alphanumeric characters
+/// and case.
+///
+/// ```pra
+/// import text;
+/// println(text::is_palindrome("A man, a plan, a canal: Panama"));
+/// // expect: true
+/// ```
+pub fn is_palindrome(text: String) -> Bool {
+    let chars = [];
+    let i = 0;
+    while i < text.len() {
+        let c = text.char_at(i).unwrap();
+        if c.is_alnum() {
+            chars.push(c.to_lower());
+        }
+        i += 1;
+    }
+    let mut lo = 0;
+    let mut hi = chars.len();
+    while lo + 1 < hi {
+        if chars[lo] != chars[hi - 1] {
+            return false;
+        }
+        lo += 1;
+        hi -= 1;
+    }
+    true
+}
+
+/// Collapse every whitespace run to a single space and trim the ends.
+///
+/// ```pra
+/// import text;
+/// println(text::normalize_whitespace("  a   b\tc "));
+/// // expect: a b c
+/// ```
+pub fn normalize_whitespace(text: String) -> String {
+    " ".join(split_words(text))
+}
+
+/// Number of whitespace-separated words; the empty string has zero words.
+///
+/// ```pra
+/// import text;
+/// println(text::word_count("one two  three"));
+/// // expect: 3
+/// ```
+pub fn word_count(text: String) -> Integer {
+    split_words(text).len()
+}

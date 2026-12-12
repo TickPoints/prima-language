@@ -18,4 +18,32 @@ class Result {
     pub fn expect(self, message: String) -> Value @builtin,
     /// The `Ok` value, or `default` on `Err` (a non-panicking `unwrap_or`).
     pub fn value_or(self, default: Value) -> Value @builtin,
+    /// `Ok(v)` becomes `Some(v)`; `Err(_)` becomes `None`.
+    ///
+    /// ```pra
+    /// println(Ok(3).ok());
+    /// // expect: 3
+    /// ```
+    pub fn ok(self) -> Option<Value> {
+        if self.is_ok() {
+            return Some(self.unwrap());
+        }
+        None()
+    },
+    /// `Err(e)` becomes `Some(e)`; `Ok(_)` becomes `None`.
+    ///
+    /// ```pra
+    /// println(Err("bad").err());
+    /// // expect: bad
+    /// ```
+    pub fn err(self) -> Option<String> {
+        let message = match self {
+            Err(m) => m,
+            Ok(_) => ""
+        };
+        if self.is_err() {
+            return Some(message);
+        }
+        None()
+    },
 }

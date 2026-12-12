@@ -25,6 +25,12 @@ pub fn format(t: Number, fmt: String) -> String;
 @builtin
 pub fn parse(s: String, fmt: String) -> Result<Number, String>;
 /// Build a duration of `n` whole seconds.
+///
+/// ```pra
+/// import time;
+/// println(time::Duration::from_secs(5));
+/// // expect: 5
+/// ```
 @builtin
 pub fn Duration::from_secs(n: Integer) -> Number;
 /// Build a duration of `n` milliseconds.

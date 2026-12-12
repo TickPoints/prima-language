@@ -94,6 +94,34 @@ fn transpose() {
 }
 
 #[test]
+fn shape_errors_use_dimension_and_empty_codes() {
+    prima_stdlib::init();
+    let err = Evaluator::new()
+        .eval_value("import linalg;\nlinalg::dot([1.0, 2.0], [1.0])")
+        .expect_err("dot length mismatch");
+    assert_eq!(err.code(), "R0004");
+    let err = Evaluator::new()
+        .eval_value("import linalg;\nlinalg::Matrix::from_cols([])")
+        .expect_err("empty matrix");
+    assert_eq!(err.code(), "R0014");
+}
+
+#[test]
+fn eigen_rejects_non_symmetric_matrices() {
+    assert!(
+        Evaluator::new()
+            .eval_value("import linalg;\nlinalg::eigen([[0.0, -1.0], [1.0, 0.0]])")
+            .is_err(),
+        "non-symmetric input must not be fed to the symmetric eigensolver"
+    );
+    let v = eval("import linalg;\nlinalg::eigen([[2.0, 0.0], [0.0, 3.0]])");
+    let Value::Tuple(items) = v else {
+        panic!("expected a tuple");
+    };
+    assert!(matches!(&items[0], Value::Array(_)));
+}
+
+#[test]
 fn determinant_and_trace() {
     assert_eq!(
         eval("import linalg;\nlinalg::determinant([[1.0, 2.0], [3.0, 4.0]])"),

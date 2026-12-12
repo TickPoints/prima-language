@@ -1896,6 +1896,8 @@ parfor i in 0..rows {
  **sys** | Low-level system operations: `sys::path` (cross-platform paths), `sys::env` (environment), `sys::os` (platform-specific), **v2.2 extensions: process, filesystem metadata, terminal** | Explicit |
  **time** | Time system: `now`, `Duration`, formatting, clocks | Explicit |
  **num** | More complex numeric types (`BigInt` algorithmic extensions, `Complex` utilities) and additional numeric operations | Explicit |
+ **iter** | Array/collection algorithms: chunks, windows, flattening, deduplication, rotations, binary search, permutations/combinations | Explicit |
+ **text** | Text utilities: wrapping, truncation, indentation, slugs, edit distance, palindromes, whitespace normalization | Explicit |
  **ops** | Operator overloading interface (`impl Add for T` etc., §18.5) | Explicit |
  **mem** | **Memory (v2.2)**: `mem::Arc` explicit reference counting (§12.3/12.4) | Explicit |
  **c_api** | C ABI types (`int`/`uint`/`float`/`double`/`bool`/`char`/`ptr`…) and `@c_api::extern` export support (§18.4) | Explicit |

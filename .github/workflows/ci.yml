@@ -61,6 +61,10 @@ jobs:
           cargo test --all-features --test code_quality
           cargo test -p prima-stdlib --all-features --test registry_consistency
           cargo test -p prima-stdlib --test registry_consistency
+      - name: Stdlib doc tests
+        run: cargo test -p prima-stdlib --all-features --test doctests
+      - name: CLI stdlib doc tests
+        run: cargo run --all-features --quiet -- doc --stdlib --test --run
 
   test:
     name: test (${{ matrix.os }})
