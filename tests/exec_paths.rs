@@ -633,3 +633,99 @@ fn default_path_prefers_jit_then_falls_back() {
         vm.stats
     );
 }
+
+// ————— parity regressions from the execution-path audit —————
+
+#[test]
+fn parity_integer_remainder_extremes() {
+    let src = "fn f(a: Integer, b: Integer) -> Integer { let r = a % b; r }\n(f(-7, 3), f(7, -3), f(-9223372036854775807 - 1, -1))";
+    let (ast, _, _) = assert_parity("integer remainder extremes", src, "");
+    let Value::Tuple(items) = ast.value.expect("tuple") else {
+        panic!("expected tuple");
+    };
+    assert_eq!(
+        items.as_ref(),
+        [
+            Value::Number(Number::from(-1)),
+            Value::Number(Number::from(1)),
+            Value::Number(Number::from(0))
+        ]
+    );
+}
+
+#[test]
+fn parity_integer_negation_overflow() {
+    let src = "fn f(x: Integer) -> Integer { -x }\nf(-9223372036854775807 - 1)";
+    let (ast, _, _) = assert_parity("integer negation overflow", src, "");
+    assert_eq!(
+        ast.value,
+        Some(Value::Number(Number::Integer(Box::new(
+            "9223372036854775808".parse().unwrap()
+        ))))
+    );
+}
+
+#[test]
+fn parity_negative_step_and_bound_evaluated_once() {
+    let src = "fn f() -> Integer { let mut s = 0; for i in 5..0 step -1 { s += i; } s }\n\
+               fn g() -> Integer { let mut n = 0; let mut s = 0; for i in 0..(10 - n) { n += 1; s += 1; } s }\n\
+               (f(), g())";
+    let (ast, _, _) = assert_parity("negative step and bound", src, "");
+    assert_eq!(
+        ast.value,
+        Some(Value::Tuple(
+            vec![
+                Value::Number(Number::from(15)),
+                Value::Number(Number::from(10))
+            ]
+            .into()
+        ))
+    );
+}
+
+#[test]
+fn parity_block_scope_and_loop_variable() {
+    let src = "fn f() -> Integer { let x = 1; if true { let x = 2; } x }\n\
+               fn g() -> Integer { let i = 99; let mut s = 0; for i in 0..3 { s += i; } s * 100 + i }\n\
+               (f(), g())";
+    let (ast, _, _) = assert_parity("block scope", src, "");
+    assert_eq!(
+        ast.value,
+        Some(Value::Tuple(
+            vec![
+                Value::Number(Number::from(1)),
+                Value::Number(Number::from(399))
+            ]
+            .into()
+        ))
+    );
+}
+
+#[test]
+fn parity_global_plain_assignment() {
+    let src = "let mut g = 0;\n\
+               fn f() -> Integer { g = 5; g }\n\
+               fn main() -> Integer { let r = f(); r * 100 + g }\n\
+               main()";
+    let (ast, _, _) = assert_parity("global assignment", src, "");
+    assert_is_integer(ast.value.as_ref(), 505, "global assignment");
+}
+
+#[test]
+fn parity_f64_modulo_by_zero_and_string_index() {
+    let src = "fn m(a: F64, b: F64) -> F64 { a % b }\nm(1.0, 0.0)";
+    let (ast, _, _) = assert_parity("f64 modulo by zero", src, "");
+    assert_eq!(ast.error, Some("R0005"));
+
+    let src = "fn s(text: String) -> String { text[1] }\ns(\"abc\")";
+    let (ast, _, _) = assert_parity("string index", src, "");
+    assert_eq!(ast.value, Some(Value::Char('b')));
+}
+
+#[test]
+fn parity_closed_form_requires_a_bound_accumulator() {
+    let src = "for i in 0..3 { s += i; }\ns";
+    let (ast, _, _) = assert_parity("unbound accumulator", src, "");
+    // The AST leaves the free symbol `s`; the important part is that no path creates `3`.
+    assert_ne!(ast.value, Some(Value::Number(Number::from(3))));
+}
