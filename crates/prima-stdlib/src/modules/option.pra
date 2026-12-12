@@ -16,4 +16,16 @@ class Option {
     pub fn unwrap_or(self, default: Value) -> Value @builtin,
     /// The inner value, panicking with `message` on `None`.
     pub fn expect(self, message: String) -> Value @builtin,
+    /// `Some(v)` becomes `Ok(v)`; `None` becomes `Err(err)`.
+    ///
+    /// ```pra
+    /// println(Some(3).ok_or("missing"));
+    /// // expect: 3
+    /// ```
+    pub fn ok_or(self, err: String) -> Result<Value, String> {
+        if self.is_some() {
+            return Ok(self.unwrap());
+        }
+        Err(err)
+    },
 }

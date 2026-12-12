@@ -17,4 +17,19 @@ class Tuple {
     pub fn first(self) -> Option<Value> @builtin,
     /// The last element, or `None` when empty.
     pub fn last(self) -> Option<Value> @builtin,
+    /// The elements of `self` as an array.
+    ///
+    /// ```pra
+    /// println((1, 2, 3).to_array());
+    /// // expect: [1, 2, 3]
+    /// ```
+    pub fn to_array(self) -> Array<Value> {
+        let out = [];
+        let i = 0;
+        while i < self.len() {
+            out.push(self.get(i).unwrap());
+            i += 1;
+        }
+        out
+    },
 }

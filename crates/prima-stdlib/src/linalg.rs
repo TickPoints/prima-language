@@ -90,11 +90,17 @@ fn as_matrix(v: &Value, fname: &str) -> Result<DMatrix<f64>, RuntimeError> {
         }
     };
     if rows.is_empty() {
-        return Err(type_err(fname, "empty matrix (R0014)"));
+        return Err(RuntimeError::EmptyCollection(format!(
+            "`{fname}`: empty matrix"
+        )));
     }
     let ncols = match rows.get(0) {
         Some(Value::Array(r)) if !r.is_empty() => r.len(),
-        Some(Value::Array(_)) => return Err(type_err(fname, "empty matrix row (R0014)")),
+        Some(Value::Array(_)) => {
+            return Err(RuntimeError::EmptyCollection(format!(
+                "`{fname}`: empty matrix row"
+            )));
+        }
         other => {
             return Err(type_err(
                 fname,
@@ -111,7 +117,10 @@ fn as_matrix(v: &Value, fname: &str) -> Result<DMatrix<f64>, RuntimeError> {
             ));
         };
         if r.len() != ncols {
-            return Err(type_err(fname, "ragged rows: dimension mismatch (R0004)"));
+            return Err(RuntimeError::DimensionMismatch(format!(
+                "`{fname}`: ragged rows (expected {ncols} columns, got {})",
+                r.len()
+            )));
         }
         for el in r.iter() {
             match el {
@@ -140,7 +149,9 @@ fn as_vector(v: &Value, fname: &str) -> Result<DVector<f64>, RuntimeError> {
         }
     };
     if elems.is_empty() {
-        return Err(type_err(fname, "empty vector (R0014)"));
+        return Err(RuntimeError::EmptyCollection(format!(
+            "`{fname}`: empty vector"
+        )));
     }
     let mut data = Vec::with_capacity(elems.len());
     for el in elems.iter() {
@@ -169,14 +180,11 @@ fn require_square(m: &DMatrix<f64>, fname: &str) -> Result<(), RuntimeError> {
     if m.nrows() == m.ncols() {
         Ok(())
     } else {
-        Err(type_err(
-            fname,
-            format!(
-                "matrix must be square, got {}x{} (R0004)",
-                m.nrows(),
-                m.ncols()
-            ),
-        ))
+        Err(RuntimeError::DimensionMismatch(format!(
+            "`{fname}`: matrix must be square, got {}x{}",
+            m.nrows(),
+            m.ncols()
+        )))
     }
 }
 
@@ -352,10 +360,11 @@ fn dot(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
     let a = as_vector(&args[0], "linalg::dot")?;
     let b = as_vector(&args[1], "linalg::dot")?;
     if a.len() != b.len() {
-        return Err(type_err(
-            "linalg::dot",
-            format!("dimension mismatch (R0004): {} vs {}", a.len(), b.len()),
-        ));
+        return Err(RuntimeError::DimensionMismatch(format!(
+            "`linalg::dot`: dimension mismatch: {} vs {}",
+            a.len(),
+            b.len()
+        )));
     }
     Ok(scalar(a.dot(&b)))
 }
@@ -365,7 +374,9 @@ fn cross(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
     let a = as_vector(&args[0], "linalg::cross")?;
     let b = as_vector(&args[1], "linalg::cross")?;
     if a.len() != 3 || b.len() != 3 {
-        return Err(type_err("linalg::cross", "requires two 3-vectors (R0004)"));
+        return Err(RuntimeError::DimensionMismatch(
+            "`linalg::cross`: requires two 3-vectors".into(),
+        ));
     }
     let out = DVector::from_column_slice(&[
         a[1] * b[2] - a[2] * b[1],
@@ -511,15 +522,12 @@ fn solve(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
     require_square(&a, "linalg::solve")?;
     let b = rhs_as_matrix(&rhs);
     if a.nrows() != b.nrows() {
-        return Err(type_err(
-            "linalg::solve",
-            format!(
-                "dimension mismatch (R0004): A is {}x{}, b has {} rows",
-                a.nrows(),
-                a.ncols(),
-                b.nrows()
-            ),
-        ));
+        return Err(RuntimeError::DimensionMismatch(format!(
+            "`linalg::solve`: dimension mismatch: A is {}x{}, b has {} rows",
+            a.nrows(),
+            a.ncols(),
+            b.nrows()
+        )));
     }
     let x = a
         .clone()
@@ -535,15 +543,12 @@ fn lstsq(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
     let rhs = as_rhs(&args[1], "linalg::lstsq")?;
     let b = rhs_as_matrix(&rhs);
     if a.nrows() != b.nrows() {
-        return Err(type_err(
-            "linalg::lstsq",
-            format!(
-                "dimension mismatch (R0004): A is {}x{}, b has {} rows",
-                a.nrows(),
-                a.ncols(),
-                b.nrows()
-            ),
-        ));
+        return Err(RuntimeError::DimensionMismatch(format!(
+            "`linalg::lstsq`: dimension mismatch: A is {}x{}, b has {} rows",
+            a.nrows(),
+            a.ncols(),
+            b.nrows()
+        )));
     }
     // Least squares via the SVD pseudo-inverse; singular values below a scale-relative
     // tolerance are treated as zero (spec appendix B.2).

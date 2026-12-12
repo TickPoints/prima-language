@@ -52,6 +52,35 @@ pub fn register() {
     // Layered `@builtin(O1)` (spec §18.4): a Rust fast path used when `opt_level >= O1`, plus a `.pra`
     // fallback body in `num.pra`. The two implementations must agree (spec §18.4).
     builtin!("num::fibonacci", fibonacci, O1);
+    builtin!("num::random_float", random_float);
+    builtin!("num::random_choice", random_choice);
+}
+
+fn random_float(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
+    arity(args, 2, "num::random_float")?;
+    let a = Args::new("num::random_float", args).real(0)?;
+    let b = Args::new("num::random_float", args).real(1)?;
+    if !a.is_finite() || !b.is_finite() || a > b {
+        return Err(RuntimeError::invalid(
+            "num::random_float".into(),
+            ValueProblem::MustBeFinite,
+        ));
+    }
+    // 53 random mantissa bits in [0, 1).
+    let t = (next_u64() >> 11) as f64 / (1u64 << 53) as f64;
+    Ok(Value::Number(Number::from(a + (b - a) * t)))
+}
+
+fn random_choice(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
+    arity(args, 1, "num::random_choice")?;
+    let values = Args::new("num::random_choice", args).array(0)?;
+    if values.is_empty() {
+        return Ok(Value::Result(Err(Box::new(
+            "random_choice values must not be empty".into(),
+        ))));
+    }
+    let idx = (next_u64() % values.len() as u64) as usize;
+    Ok(values[idx].clone())
 }
 
 fn fibonacci(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {

@@ -94,6 +94,19 @@ fn transpose() {
 }
 
 #[test]
+fn shape_errors_use_dimension_and_empty_codes() {
+    prima_stdlib::init();
+    let err = Evaluator::new()
+        .eval_value("import linalg;\nlinalg::dot([1.0, 2.0], [1.0])")
+        .expect_err("dot length mismatch");
+    assert_eq!(err.code(), "R0004");
+    let err = Evaluator::new()
+        .eval_value("import linalg;\nlinalg::Matrix::from_cols([])")
+        .expect_err("empty matrix");
+    assert_eq!(err.code(), "R0014");
+}
+
+#[test]
 fn eigen_rejects_non_symmetric_matrices() {
     assert!(
         Evaluator::new()
