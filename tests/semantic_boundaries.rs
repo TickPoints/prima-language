@@ -150,6 +150,44 @@ p.at([1, 2])";
     assert_eq!(eval(src), Value::Option(None));
 }
 
+// ————— primitive comparisons (spec §4/§6) —————
+
+#[test]
+fn char_equality_and_ordering_work() {
+    assert_eq!(eval("'a' == 'a'"), Value::Bool(true));
+    assert_eq!(eval("'a' != 'b'"), Value::Bool(true));
+    assert_eq!(eval("'a' < 'b'"), Value::Bool(true));
+    assert_eq!(eval("'b' >= 'b'"), Value::Bool(true));
+}
+
+// ————— value-constructor arguments (spec §16.1) —————
+
+#[test]
+fn result_constructor_accepts_an_array_value() {
+    let v = eval("let xs = [1, 2];\nOk(xs)");
+    let xs = Value::Array(
+        vec![
+            Value::Number(Number::from(1)),
+            Value::Number(Number::from(2)),
+        ]
+        .into(),
+    );
+    assert_eq!(v, Value::Result(Ok(Box::new(xs))));
+}
+
+#[test]
+fn option_constructor_accepts_an_array_value() {
+    let v = eval("let xs = [1, 2];\nSome(xs)");
+    let xs = Value::Array(
+        vec![
+            Value::Number(Number::from(1)),
+            Value::Number(Number::from(2)),
+        ]
+        .into(),
+    );
+    assert_eq!(v, Value::Option(Some(Box::new(xs))));
+}
+
 // ————— broadcast policy edges (spec §11.4) —————
 
 #[test]

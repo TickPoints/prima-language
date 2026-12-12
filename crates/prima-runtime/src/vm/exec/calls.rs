@@ -174,7 +174,7 @@ impl Evaluator {
         if b.needs_unevaluated_args() {
             return Err(VmLimit::UnevaluatedBuiltinArgument.into());
         }
-        let takes_array_whole = b.is_collection();
+        let takes_array_whole = b.takes_array_whole();
         let positions: Vec<usize> = if takes_array_whole {
             Vec::new()
         } else {

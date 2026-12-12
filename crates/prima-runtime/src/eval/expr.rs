@@ -776,6 +776,17 @@ impl Evaluator {
                     _ => false,
                 }));
             }
+            (Value::Char(x), Value::Char(y)) => {
+                return Ok(Value::Bool(match op {
+                    BinOp::Eq => x == y,
+                    BinOp::Ne => x != y,
+                    BinOp::Lt => x < y,
+                    BinOp::Le => x <= y,
+                    BinOp::Gt => x > y,
+                    BinOp::Ge => x >= y,
+                    _ => false,
+                }));
+            }
             _ => return crate::error::type_err("cannot compare values"),
         };
         let b = match op {

@@ -216,7 +216,7 @@ impl Evaluator {
     ) -> Result<Value, RuntimeError> {
         // Collection convenience functions receive their array argument whole (spec appendix B.1):
         // they are not subject to the implicit-broadcast path (spec §11.4).
-        let takes_array_whole = matches!(func, Function::Builtin(b) if b.is_collection());
+        let takes_array_whole = matches!(func, Function::Builtin(b) if b.takes_array_whole());
         let array_positions: Vec<usize> = if takes_array_whole {
             Vec::new()
         } else {
