@@ -172,9 +172,11 @@ impl Compiler {
         match (&target.kind, op) {
             (ExprKind::Path { segments }, AssignOp::Assign) if segments.len() == 1 => {
                 let name = &segments[0].value;
-                let slot = match scope.slot_of(name) {
-                    Some(s) => s,
-                    None => scope.alloc(chunk, name)?,
+                // Only locals have writable registers in the compiled frame. Writing an outer/global
+                // binding must update the environment chain (`set_existing`); decline so the AST
+                // handles it rather than silently creating a fresh local (spec §12.2).
+                let Some(slot) = scope.slot_of(name) else {
+                    return Err("VM compiler: assignment to a non-local binding".into());
                 };
                 // Register channel: `x = x + …`, `x = -x`, `x = to_f64(x)`, `x = a[i]` and plain
                 // copies avoid the operand stack entirely (spec §12.2).
@@ -415,7 +417,9 @@ impl Compiler {
                 self.compile_expr(chunk, scope, cond)?;
                 CondBranch::JumpIfFalse(chunk.emit_jump_if_false(cond.span.start))
             };
+            let mark = scope.mark();
             self.compile_block(chunk, scope, then_b)?;
+            scope.rewind(mark);
             // The then branch only needs to jump over what follows; the jump is redundant when
             // this is the last branch and there is no `else`.
             if iter.peek().is_some() || else_.is_some() {
@@ -432,7 +436,9 @@ impl Compiler {
                 continue;
             }
             if let Some(e) = else_ {
+                let mark = scope.mark();
                 self.compile_block(chunk, scope, e)?;
+                scope.rewind(mark);
             }
             break;
         }
@@ -504,7 +510,9 @@ impl Compiler {
                 chunk.emit_jump_if_false(cond.span.start)
             }
         };
+        let mark = scope.mark();
         self.compile_block(chunk, scope, body)?;
+        scope.rewind(mark);
         chunk.emit(Op::Jump(loop_start as i32 - chunk.code.len() as i32), 0);
         match fused {
             Some((true, ..)) => chunk.patch_branch_local_le(exit, chunk.code.len()),
@@ -551,81 +559,64 @@ impl Compiler {
             }
             return Ok(());
         }
-        // `for i in lo..hi` (optionally `step s`) → i = lo; while i < hi { body; i += s(1) }.
-        let slot = scope.alloc(chunk, &var.value)?;
-        self.compile_expr_into(chunk, scope, lo, slot)?;
-        let loop_start = chunk.code.len();
-        // Fused loop test when the bound is a plain local slot (re-read every iteration,
-        // matching the AST's per-iteration re-evaluation, spec §14). The comparison kind
-        // follows the loop: `for i in a..b` tests `i < b` (spec §14).
-        let hi_slot = match &hi.kind {
-            ExprKind::Path { segments } if segments.len() == 1 => scope.slot_of(&segments[0].value),
-            _ => None,
-        };
-        // `for i in lo..(hi ± k)`: a single fused test against the bound plus/minus an inline
-        // constant, without re-materializing the constant each iteration (spec §14).
-        let hi_sum = match &hi.kind {
-            ExprKind::Binary { op, lhs, rhs } if matches!(op, BinOp::Add | BinOp::Sub) => {
-                if let (Some(h), Some(Imm::Int(k))) = (local_slot(scope, lhs), literal_imm(rhs)) {
-                    Some((h, if *op == BinOp::Add { k } else { -k }))
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        };
-        let exit = match (hi_slot, hi_sum) {
-            (Some(h), _) => LoopExit::Lt(chunk.emit_branch_local_lt(slot, h, lo.span.start)),
-            (None, Some((h, k))) => {
-                LoopExit::CmpSum(chunk.emit_branch_local_cmp_sum(false, slot, h, k, lo.span.start))
-            }
-            (None, None) => {
-                chunk.emit(Op::LoadLocal(slot), 0);
-                self.compile_expr(chunk, scope, hi)?;
-                chunk.emit(Op::Lt, 0);
-                LoopExit::Jump(chunk.emit_jump_if_false(lo.span.start))
-            }
-        };
-        self.compile_block(chunk, scope, body)?;
-        // Loop increment through the register channel: the default `step 1` is a single in-place
-        // add, and a local/literal step is one register op (spec §14).
-        match step {
-            None => chunk.emit(Op::AddImmLocal { slot, imm: 1 }, 0),
-            Some(s) => {
-                if let Some(b) = local_slot(scope, s) {
-                    chunk.emit(
-                        Op::RegBin {
-                            op: ArithOp::Add,
-                            dst: slot,
-                            a: slot,
-                            b,
-                        },
-                        0,
-                    );
-                } else if let Some(Imm::Int(v)) = literal_imm(s) {
-                    chunk.emit(Op::AddImmLocal { slot, imm: v }, 0);
-                } else if let Some(imm) = literal_imm(s) {
-                    chunk.emit(
-                        Op::RegBinImm {
-                            op: ArithOp::Add,
-                            dst: slot,
-                            a: slot,
-                            imm,
-                        },
-                        0,
-                    );
-                } else {
-                    self.compile_expr(chunk, scope, s)?;
-                    chunk.emit(Op::AddToSlot(slot), 0);
-                }
+        // `for i in lo..hi` (optionally `step s`) → i = lo; while test { body; i += s }.
+        // Range expressions are evaluated once, in the enclosing scope, before the loop variable
+        // is bound (spec §14/§12.2); a non-constant step falls back to the AST interpreter.
+        // The AST requires integer bounds/steps (spec §14); a non-integral literal makes the whole
+        // function fall back so the authoritative checker reports the error.
+        if let Some(Imm::Float(bits)) = literal_imm(hi) {
+            let v = f64::from_bits(bits);
+            if v.fract() != 0.0 {
+                return Err("VM compiler: non-integral loop bound".into());
             }
         }
+        let step_imm = match step {
+            None => 1,
+            Some(s) => match literal_imm(s) {
+                Some(Imm::Int(v)) => v,
+                Some(Imm::Float(bits)) => {
+                    let v = f64::from_bits(bits);
+                    if v.fract() != 0.0 {
+                        return Err("VM compiler: non-integral loop step".into());
+                    }
+                    v as i64
+                }
+                _ => return Err("VM compiler: non-constant loop step unsupported".into()),
+            },
+        };
+        let slot = scope.reserve_slot(chunk)?;
+        self.compile_expr_into(chunk, scope, lo, slot)?;
+        let hi_slot = scope.alloc_temp(chunk)?;
+        self.compile_expr_into(chunk, scope, hi, hi_slot)?;
+        let loop_mark = scope.mark();
+        scope.define(&var.value, slot);
+        let loop_start = chunk.code.len();
+        let exit = if step_imm < 0 {
+            // Descending loop: continue while `i > hi` (the bound is already materialized).
+            chunk.emit(Op::LoadLocal(slot), 0);
+            chunk.emit(Op::LoadLocal(hi_slot), 0);
+            chunk.emit(Op::Gt, 0);
+            LoopExit::Jump(chunk.emit_jump_if_false(lo.span.start))
+        } else {
+            LoopExit::Lt(chunk.emit_branch_local_lt(slot, hi_slot, lo.span.start))
+        };
+        let mark = scope.mark();
+        self.compile_block(chunk, scope, body)?;
+        scope.rewind(mark);
+        chunk.emit(
+            Op::AddImmLocal {
+                slot,
+                imm: step_imm,
+            },
+            0,
+        );
         chunk.emit(Op::Jump(loop_start as i32 - chunk.code.len() as i32), 0);
         match exit {
             LoopExit::Lt(at) => chunk.patch_branch_local_lt(at, chunk.code.len()),
-            LoopExit::CmpSum(at) => chunk.patch_branch_local_cmp_sum(at, chunk.code.len()),
             LoopExit::Jump(at) => chunk.patch_jump_if_false(at, chunk.code.len()),
         }
+        scope.free_temp(hi_slot);
+        scope.rewind(loop_mark);
         Ok(())
     }
 

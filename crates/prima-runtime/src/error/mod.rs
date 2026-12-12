@@ -353,9 +353,18 @@ impl RuntimeError {
             | RuntimeError::MissingArgument { .. }
             | RuntimeError::MissingReceiver { .. } => "R0011",
             RuntimeError::ArgumentType { .. } | RuntimeError::ReceiverType { .. } => "R0009",
-            RuntimeError::InvalidValue { .. }
-            | RuntimeError::NotDirectlyCallable { .. }
-            | RuntimeError::ComputationFailed { .. } => "R0011",
+            RuntimeError::InvalidValue { problem, .. } => match problem.as_ref() {
+                ValueProblem::Empty { .. } => "R0014",
+                ValueProblem::UnequalLengths { .. } | ValueProblem::NotRectangular { .. } => {
+                    "R0004"
+                }
+                ValueProblem::InvalidRange { .. } => "R0003",
+                ValueProblem::ExceedsLimit { .. } => "R0011",
+                _ => "R0005",
+            },
+            RuntimeError::NotDirectlyCallable { .. } | RuntimeError::ComputationFailed { .. } => {
+                "R0011"
+            }
             RuntimeError::Io(_) => "R0007",
             RuntimeError::Underflow(_) => "R0002",
             RuntimeError::DimensionMismatch(_) => "R0004",

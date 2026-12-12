@@ -90,7 +90,7 @@ fn value_problems_render_concretely() {
         unequal.to_string(),
         "`plot::line` x and y must have equal length (3 vs 4)"
     );
-    assert_eq!(unequal.code(), "R0011");
+    assert_eq!(unequal.code(), "R0004");
 
     let unsupported = RuntimeError::invalid(
         "plot::savefig".into(),

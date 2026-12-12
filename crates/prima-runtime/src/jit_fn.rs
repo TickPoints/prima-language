@@ -522,9 +522,18 @@ impl Lowerer {
         step: Option<&Expr>,
         body: &Block,
     ) -> Option<()> {
+        // Range bounds are evaluated once, in the enclosing scope, before the loop variable is
+        // bound (spec §14/§12.2). Only a literal integer step is JIT-lowered; a dynamic step makes
+        // the whole function decline so the AST keeps its semantics.
+        let step_val = match step {
+            None => 1,
+            Some(s) => int_constant(s)?,
+        };
         self.push_scope();
         let (lo_slot, lo_ty) = self.expr(lo)?.scalar()?;
         let (lo_slot, _) = self.coerce((lo_slot, lo_ty), ScalarType::I64)?;
+        let (hi_slot, hi_ty) = self.expr(hi)?.scalar()?;
+        let (hi_slot, _) = self.coerce((hi_slot, hi_ty), ScalarType::I64)?;
         let i = self.alloc(Some(SlotType::Scalar(ScalarType::I64)));
         self.emit(IrOp::Copy {
             dst: i,
@@ -532,37 +541,21 @@ impl Lowerer {
         });
         self.bind(&var.value, i);
         let header = self.ops.len();
-        let (hi_slot, hi_ty) = self.expr(hi)?.scalar()?;
-        let (hi_slot, _) = self.coerce((hi_slot, hi_ty), ScalarType::I64)?;
         let c = self.alloc(Some(SlotType::Scalar(ScalarType::Bool)));
         self.emit(IrOp::IntCmp {
             dst: c,
             a: i,
             b: hi_slot,
-            op: CmpOp::Lt,
+            op: if step_val < 0 { CmpOp::Gt } else { CmpOp::Lt },
         });
         let exit = self.branch(c, true);
         self.block(body, false)?;
-        match step {
-            None => {
-                self.emit(IrOp::IntBinImm {
-                    dst: i,
-                    a: i,
-                    v: 1,
-                    op: IntOp::Add,
-                });
-            }
-            Some(s) => {
-                let (sv, sty) = self.expr(s)?.scalar()?;
-                let (sv, _) = self.coerce((sv, sty), ScalarType::I64)?;
-                self.emit(IrOp::IntBin {
-                    dst: i,
-                    a: i,
-                    b: sv,
-                    op: IntOp::Add,
-                });
-            }
-        };
+        self.emit(IrOp::IntBinImm {
+            dst: i,
+            a: i,
+            v: step_val,
+            op: IntOp::Add,
+        });
         self.ops.push(IrOp::Jump {
             target: header as u32,
         });
@@ -912,6 +905,18 @@ enum LitVal {
     I64(i64),
     F64(f64),
     Bool(bool),
+}
+
+/// A literal integer step, including a unary-minus literal (`step -1`).
+fn int_constant(e: &Expr) -> Option<i64> {
+    match &e.kind {
+        ExprKind::Literal(Literal::Integer(s)) => s.parse::<i64>().ok(),
+        ExprKind::Unary {
+            op: UnOp::Neg,
+            operand,
+        } => int_constant(operand).map(|v| -v),
+        _ => None,
+    }
 }
 
 fn literal_value(e: &Expr) -> Option<LitVal> {

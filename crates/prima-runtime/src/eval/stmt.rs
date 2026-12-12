@@ -916,10 +916,11 @@ impl Evaluator {
         } else {
             return Ok(None);
         };
-        let prev = env
-            .borrow()
-            .get_value(&acc)
-            .unwrap_or(Value::Number(Number::from(0)));
+        // Only optimize an existing accumulator; `for i in 0..n { s += i }` with an unbound `s`
+        // must keep the AST's free-symbol/undefined behavior (spec §12.2).
+        let Some(prev) = env.borrow().get_value(&acc) else {
+            return Ok(None);
+        };
         let merged = self.eval_binary(
             BinOp::Add,
             prev,

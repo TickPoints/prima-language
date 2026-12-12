@@ -89,10 +89,17 @@ fn apply_value(
     }
     let arg = numeric_value(pool, builtins, args[0])?;
     if f == pool.symbol(builtins.sqrt) {
-        return match arg.sqrt() {
-            Some(r) => Some(r),
-            None => Some(Number::Real(Real::F64(arg.to_f64_lossy().sqrt()))),
-        };
+        if let Some(root) = arg.sqrt() {
+            return Some(root);
+        }
+        // A positive non-perfect square still collapses numerically (`sqrt(2)`); a negative one
+        // stays symbolic so `to_f64`/`try_f64` report a proper error instead of `NaN`
+        // (spec §6.2/§9.9).
+        let x = arg.to_f64_lossy();
+        if x >= 0.0 {
+            return Some(Number::Real(Real::F64(x.sqrt())));
+        }
+        return None;
     }
     if f == pool.symbol(builtins.abs) {
         return Some(arg.abs());

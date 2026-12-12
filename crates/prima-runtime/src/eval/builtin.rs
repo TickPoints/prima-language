@@ -485,6 +485,15 @@ impl Evaluator {
                         "negative argument requires `domain := complex`".into(),
                     ));
                 }
+                // A negative perfect square has a complex numeric result (`sqrt(-4) = 2i`), which
+                // cannot be interned as a symbolic node; return the numeric value directly.
+                if matches!(b, Builtin::Sqrt)
+                    && let Value::Number(n) = &args[0]
+                    && let Some(root) = n.sqrt()
+                    && root.is_complex()
+                {
+                    return Ok(Value::Number(root));
+                }
                 let arg_id = self.to_expr_id(&args[0])?;
                 let app = self.pool.apply(f_id, &[arg_id]);
                 let simp = self.simplify_current(app);

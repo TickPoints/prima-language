@@ -161,6 +161,24 @@ fn char_equality_and_ordering_work() {
 }
 
 #[test]
+fn negative_sqrt_is_complex_and_collapse_errors() {
+    match eval("sqrt(-4)") {
+        Value::Number(n) => assert!(n.is_complex(), "expected a complex root, got {n:?}"),
+        other => panic!("expected a number, got {other:?}"),
+    }
+    let coll = eval("try_f64(sqrt(-4))");
+    assert!(
+        matches!(coll, Value::Result(Err(_))),
+        "collapsing a complex root must fail, got {coll:?}"
+    );
+    let symbolic = eval("try_f64(sqrt(-2))");
+    assert!(
+        matches!(symbolic, Value::Result(Err(_))),
+        "a negative non-perfect square must not collapse to NaN, got {symbolic:?}"
+    );
+}
+
+#[test]
 fn complex_equality_is_defined_but_ordering_is_rejected() {
     assert_eq!(eval("to_complex(1) == to_complex(1)"), Value::Bool(true));
     assert_eq!(eval("to_complex(1) != to_complex(2)"), Value::Bool(true));

@@ -33,15 +33,62 @@ impl Number {
 
     pub fn sqrt(&self) -> Option<Number> {
         match self {
-            Number::Small(v) => isqrt(&BigInt::from(*v)).map(big_to_number),
-            Number::Integer(n) => isqrt(n).map(|v| Number::Integer(Box::new(v))),
-            Number::Rational(r) => {
-                let p = isqrt(r.numer())?;
-                let q = isqrt(r.denom())?;
-                Some(Number::Rational(Box::new(BigRational::new(p, q))))
+            Number::Small(v) => {
+                if *v < 0 {
+                    let root = isqrt(&BigInt::from(-*v))?;
+                    Some(Number::from_complex(Number::Small(0), big_to_number(root)))
+                } else {
+                    isqrt(&BigInt::from(*v)).map(big_to_number)
+                }
             }
-            Number::Real(Real::F32(x)) => Some(Number::Real(Real::F32(x.sqrt()))),
-            Number::Real(Real::F64(x)) => Some(Number::Real(Real::F64(x.sqrt()))),
+            Number::Integer(n) => {
+                if n.is_negative() {
+                    let abs = -(**n).clone();
+                    let root = isqrt(&abs)?;
+                    Some(Number::from_complex(
+                        Number::Small(0),
+                        Number::Integer(Box::new(root)),
+                    ))
+                } else {
+                    isqrt(n).map(|v| Number::Integer(Box::new(v)))
+                }
+            }
+            Number::Rational(r) => {
+                let negative = r.is_negative();
+                let numer = if negative {
+                    -r.numer().clone()
+                } else {
+                    r.numer().clone()
+                };
+                let p = isqrt(&numer)?;
+                let q = isqrt(r.denom())?;
+                let root = Number::Rational(Box::new(BigRational::new(p, q)));
+                if negative {
+                    Some(Number::from_complex(Number::Small(0), root))
+                } else {
+                    Some(root)
+                }
+            }
+            Number::Real(Real::F32(x)) => {
+                if *x < 0.0 {
+                    Some(Number::from_complex(
+                        Number::Real(Real::F32(0.0)),
+                        Number::Real(Real::F32((-*x).sqrt())),
+                    ))
+                } else {
+                    Some(Number::Real(Real::F32(x.sqrt())))
+                }
+            }
+            Number::Real(Real::F64(x)) => {
+                if *x < 0.0 {
+                    Some(Number::from_complex(
+                        Number::Real(Real::F64(0.0)),
+                        Number::Real(Real::F64((-*x).sqrt())),
+                    ))
+                } else {
+                    Some(Number::Real(Real::F64(x.sqrt())))
+                }
+            }
             Number::Complex(_) => None,
             other => normalize(other.clone()).sqrt(),
         }

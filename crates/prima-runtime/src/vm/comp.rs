@@ -136,12 +136,6 @@ impl Scope {
         });
     }
 
-    fn alloc(&mut self, chunk: &mut Chunk, name: &str) -> Result<u16, String> {
-        let slot = self.reserve_slot(chunk)?;
-        self.define(name, slot);
-        Ok(slot)
-    }
-
     /// Allocate a reusable temporary slot (register-form compilation).
     fn alloc_temp(&mut self, chunk: &mut Chunk) -> Result<u16, String> {
         if let Some(t) = self.free_temps.pop() {
@@ -153,6 +147,16 @@ impl Scope {
     /// Return a temporary slot to the reuse pool.
     fn free_temp(&mut self, slot: u16) {
         self.free_temps.push(slot);
+    }
+
+    /// Record the current local-binding depth (block scope start).
+    fn mark(&self) -> usize {
+        self.locals.len()
+    }
+
+    /// Drop bindings introduced after `mark`, restoring block scope.
+    fn rewind(&mut self, mark: usize) {
+        self.locals.truncate(mark);
     }
 }
 
@@ -187,7 +191,6 @@ fn literal_to_value(lit: &Literal) -> Option<prima_core::Value> {
 /// A loop-exit branch emitted by `compile_for`, recorded so its placeholder can be patched.
 enum LoopExit {
     Lt(usize),
-    CmpSum(usize),
     Jump(usize),
 }
 

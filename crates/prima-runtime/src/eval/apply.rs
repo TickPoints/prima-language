@@ -180,6 +180,28 @@ impl Evaluator {
                     IndexItem::Slice { .. } => crate::error::type_err("cannot slice a dict"),
                 }
             }
+            // String indexing yields a `Char` (spec §11.7 iterable strings); this matches the
+            // bytecode VM's `vm_index` and keeps AST/VM parity.
+            Value::String(s) => {
+                if index.items.len() != 1 {
+                    return crate::error::type_err(
+                        "multi-dimensional indexing is not supported yet",
+                    );
+                }
+                match &index.items[0] {
+                    IndexItem::Elem(e) => {
+                        let raw = self.eval_index_i64(env, e)?;
+                        let n = s.chars().count();
+                        let idx = normalize_index(raw, n).ok_or_else(|| {
+                            RuntimeError::IndexOutOfBounds(format!("index {raw} (length {n})"))
+                        })?;
+                        s.chars().nth(idx).map(Value::Char).ok_or_else(|| {
+                            RuntimeError::IndexOutOfBounds(format!("index {raw} (length {n})"))
+                        })
+                    }
+                    IndexItem::Slice { .. } => crate::error::type_err("cannot slice a string"),
+                }
+            }
             other => crate::error::type_err(format!(
                 "indexing requires an array or dict, got {}",
                 value_type_name(&other)
