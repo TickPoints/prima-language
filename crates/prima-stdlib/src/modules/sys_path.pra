@@ -14,6 +14,12 @@ pub fn join(a: String, b: String) -> String;
 @builtin
 pub fn file_name(p: String) -> Option<String>;
 /// The extension of `p` (without the dot), or `None`.
+///
+/// ```pra
+/// import sys::path;
+/// println(sys::path::extension("a.txt"));
+/// // expect: txt
+/// ```
 @builtin
 pub fn extension(p: String) -> Option<String>;
 /// The parent directory of `p`, or `None` when there is none.

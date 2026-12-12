@@ -76,6 +76,12 @@ pub fn force(m: F64, a: F64) -> F64;
 @builtin
 pub fn momentum(m: F64, v: F64) -> F64;
 /// Kinetic energy from mass `m` and speed `v`: `½·m·v²`.
+///
+/// ```pra
+/// import physics;
+/// println(physics::kinetic_energy(2.0, 3.0));
+/// // expect: 9
+/// ```
 @builtin
 pub fn kinetic_energy(m: F64, v: F64) -> F64;
 /// Gravitational potential energy from mass `m`, gravity `g`, and height `h`: `m·g·h`.
@@ -126,6 +132,12 @@ pub fn ideal_gas_pressure(n: F64, temperature: F64, volume: F64) -> F64;
 @builtin
 pub fn coulomb_force(q1: F64, q2: F64, r: F64) -> F64;
 /// Ohm's law: voltage across resistance `r` carrying current `i`: `i·r`.
+///
+/// ```pra
+/// import physics;
+/// println(physics::ohm_voltage(2.0, 3.0));
+/// // expect: 6
+/// ```
 @builtin
 pub fn ohm_voltage(i: F64, r: F64) -> F64;
 /// Ohm's law: current through resistance `r` under voltage `v`: `v/r`.
@@ -165,6 +177,14 @@ pub class Vector3 {
         Vector3 { x: self.x * s, y: self.y * s, z: self.z * s }
     },
     /// Dot product `self · o`.
+    ///
+    /// ```pra
+    /// import physics;
+    /// let a = physics::Vector3::new(1.0, 2.0, 3.0);
+    /// let b = physics::Vector3::new(1.0, 1.0, 1.0);
+    /// println(a.dot(b));
+    /// // expect: 6
+    /// ```
     pub fn dot(self, o: Vector3) -> F64 {
         self.x * o.x + self.y * o.y + self.z * o.z
     },

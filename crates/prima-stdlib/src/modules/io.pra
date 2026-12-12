@@ -22,6 +22,12 @@ pub fn read_lines(path: String) -> Result<Array<String>, String>;
 @builtin
 pub fn exists(path: String) -> Bool;
 /// Parse `s` as JSON into a `Value` (arrays/objects become arrays/dicts).
+///
+/// ```pra
+/// import io;
+/// println(io::json_parse("[1, 2, 3]"));
+/// // expect: [1, 2, 3]
+/// ```
 @builtin
 pub fn json_parse(s: String) -> Result<Value, String>;
 /// Serialize `v` to a JSON string.
@@ -34,6 +40,12 @@ pub fn read_json(path: String) -> Result<Value, String>;
 @builtin
 pub fn write_json(path: String, v: Value) -> Result<Bool, String>;
 /// Parse `s` as CSV into a table of string cells.
+///
+/// ```pra
+/// import io;
+/// println(io::csv_parse("a,b\n1,2"));
+/// // expect: [[a, b], [1, 2]]
+/// ```
 @builtin
 pub fn csv_parse(s: String) -> Result<Array<Array<String>>, String>;
 /// Serialize a table of string cells to CSV text.

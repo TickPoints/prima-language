@@ -10,9 +10,21 @@
 // `Dict`; `quantile` is overloaded on a data array or a distribution descriptor.
 
 /// Arithmetic mean of `data`.
+///
+/// ```pra
+/// import stats;
+/// println(stats::mean([1.0, 2.0, 3.0]));
+/// // expect: 2
+/// ```
 @builtin
 pub fn mean(data: Array<F64>) -> F64;
 /// Median of `data`.
+///
+/// ```pra
+/// import stats;
+/// println(stats::median([3.0, 1.0, 2.0]));
+/// // expect: 2
+/// ```
 @builtin
 pub fn median(data: Array<F64>) -> F64;
 /// Most frequent value of `data`.
@@ -25,6 +37,12 @@ pub fn variance(data: Array<F64>) -> F64;
 @builtin
 pub fn std(data: Array<F64>) -> F64;
 /// The `q`-quantile (0 <= q <= 1) of `data`.
+///
+/// ```pra
+/// import stats;
+/// println(stats::quantile([1.0, 2.0, 3.0, 4.0], 0.5));
+/// // expect: 2.5
+/// ```
 @builtin
 pub fn quantile(data: Array<F64>, q: F64) -> F64;
 /// The `p`-th percentile (0 <= p <= 100) of `data`.
@@ -43,6 +61,12 @@ pub fn max(data: Array<F64>) -> F64;
 @builtin
 pub fn cov(x: Array<F64>, y: Array<F64>) -> F64;
 /// Pearson correlation coefficient of paired samples `x` and `y`.
+///
+/// ```pra
+/// import stats;
+/// println(stats::corr([1.0, 2.0, 3.0], [2.0, 4.0, 6.0]));
+/// // expect: 1
+/// ```
 @builtin
 pub fn corr(x: Array<F64>, y: Array<F64>) -> F64;
 /// Spearman rank correlation of paired samples `x` and `y`.
@@ -67,6 +91,13 @@ pub fn Poisson(lambda: F64) -> Dict;
 @builtin
 pub fn pdf(dist: Dict, x: F64) -> F64;
 /// Cumulative distribution function of `x` under `dist`.
+///
+/// ```pra
+/// import stats;
+/// let p = stats::cdf(stats::Normal(0.0, 1.0), 0.0);
+/// println(p > 0.49 && p < 0.51);
+/// // expect: true
+/// ```
 @builtin
 pub fn cdf(dist: Dict, x: F64) -> F64;
 /// The `p`-quantile (0 <= p <= 1) of the distribution `dist`.

@@ -26,12 +26,24 @@ pub fn Matrix::from_rows(data: Array<Array<F64>>) -> Matrix<F64>;
 @builtin
 pub fn Matrix::from_cols(data: Array<Array<F64>>) -> Matrix<F64>;
 /// Return the transpose of `M`.
+///
+/// ```pra
+/// import linalg;
+/// println(linalg::transpose([[1.0, 2.0], [3.0, 4.0]]));
+/// // expect: [[1, 3], [2, 4]]
+/// ```
 @builtin
 pub fn transpose(M: Matrix<F64>) -> Matrix<F64>;
 /// Return the inverse of square `M`; errors when `M` is singular.
 @builtin
 pub fn inverse(M: Matrix<F64>) -> Matrix<F64>;
 /// Compute the determinant of square `M`.
+///
+/// ```pra
+/// import linalg;
+/// println(linalg::determinant([[1.0, 2.0], [3.0, 4.0]]));
+/// // expect: -2
+/// ```
 @builtin
 pub fn determinant(M: Matrix<F64>) -> F64;
 /// Compute the trace (sum of diagonal entries) of `M`.
@@ -47,6 +59,12 @@ pub fn norm(M: Value, p: Integer) -> F64;   // accepts a matrix or a vector
 @builtin
 pub fn cond(M: Matrix<F64>) -> F64;
 /// Compute the dot product of two vectors.
+///
+/// ```pra
+/// import linalg;
+/// println(linalg::dot([1.0, 2.0], [3.0, 4.0]));
+/// // expect: 11
+/// ```
 @builtin
 pub fn dot(v1: Array<F64>, v2: Array<F64>) -> F64;
 /// Compute the cross product of two 3-vectors.
