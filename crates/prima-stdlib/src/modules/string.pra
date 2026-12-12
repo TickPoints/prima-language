@@ -229,28 +229,37 @@ class String {
         }
         self
     },
-    /// Left-pad with `fill` (repeated) to at least `width` characters.
+    /// Left-pad with the first character of `fill` to at least `width` characters.
     pub fn ljust(self, width: Integer, fill: String) -> String {
+        if fill.len() == 0 {
+            return self;
+        }
+        let f = to_string(fill.char_at(0).unwrap());
         let mut out = self;
         while out.len() < width {
-            out = out.push(fill);
+            out = out.push(f);
         }
         out
     },
-    /// Right-pad with `fill` (repeated) to at least `width` characters.
+    /// Right-pad with the first character of `fill` to at least `width` characters.
     pub fn rjust(self, width: Integer, fill: String) -> String {
+        if fill.len() == 0 {
+            return self;
+        }
+        let f = to_string(fill.char_at(0).unwrap());
         let mut out = "";
         while out.len() + self.len() < width {
-            out = out.push(fill);
+            out = out.push(f);
         }
         out.push(self)
     },
-    /// Center `self` in `width` columns, padding with `fill` (extra goes right).
+    /// Center `self` in `width` columns, padding with the first character of `fill` (extra goes right).
     pub fn center(self, width: Integer, fill: String) -> String {
         let n = self.len();
-        if width <= n {
+        if width <= n || fill.len() == 0 {
             return self;
         }
+        let f = to_string(fill.char_at(0).unwrap());
         let extra = width - n;
         let mut left = extra;
         while left * 2 > extra {
@@ -260,13 +269,13 @@ class String {
         let mut out = "";
         let mut i = 0;
         while i < left {
-            out = out.push(fill);
+            out = out.push(f);
             i += 1;
         }
         out = out.push(self);
         i = 0;
         while i < right {
-            out = out.push(fill);
+            out = out.push(f);
             i += 1;
         }
         out

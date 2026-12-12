@@ -94,6 +94,21 @@ fn transpose() {
 }
 
 #[test]
+fn eigen_rejects_non_symmetric_matrices() {
+    assert!(
+        Evaluator::new()
+            .eval_value("import linalg;\nlinalg::eigen([[0.0, -1.0], [1.0, 0.0]])")
+            .is_err(),
+        "non-symmetric input must not be fed to the symmetric eigensolver"
+    );
+    let v = eval("import linalg;\nlinalg::eigen([[2.0, 0.0], [0.0, 3.0]])");
+    let Value::Tuple(items) = v else {
+        panic!("expected a tuple");
+    };
+    assert!(matches!(&items[0], Value::Array(_)));
+}
+
+#[test]
 fn determinant_and_trace() {
     assert_eq!(
         eval("import linalg;\nlinalg::determinant([[1.0, 2.0], [3.0, 4.0]])"),

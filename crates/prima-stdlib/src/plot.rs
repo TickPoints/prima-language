@@ -700,11 +700,15 @@ fn fmt(v: f64) -> String {
     }
 }
 
-/// Escape XML text content (spec-free; required for valid SVG labels).
+/// Escape XML text and attribute content. Quotes are included because colors/labels are written
+/// into attributes (`stroke="..."`), where an unescaped `"` would break out of the attribute
+/// (stored XSS in a generated SVG).
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 /// Color-map control points, a viridis-like blue -> teal -> green -> yellow ramp (spec §18.6).

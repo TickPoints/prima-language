@@ -61,7 +61,8 @@ pub fn qr(M: Matrix<F64>) -> Tuple<Matrix<F64>, Matrix<F64>>;
 /// Compute the singular value decomposition `M = U S V`; returns `(U, singular values, V)`.
 @builtin
 pub fn svd(M: Matrix<F64>) -> Tuple<Matrix<F64>, Array<F64>, Matrix<F64>>;
-/// Compute eigenvalues and eigenvectors of `M`; returns `(eigenvalues, eigenvectors)`.
+/// Compute eigenvalues and eigenvectors of a symmetric `M`; returns `(eigenvalues, eigenvectors)`.
+/// Non-symmetric matrices are rejected (the implementation uses the symmetric eigensolver).
 @builtin
 pub fn eigen(M: Matrix<F64>) -> Tuple<Array<F64>, Matrix<F64>>;
 /// Compute the Cholesky factorization of a positive-definite `M`.

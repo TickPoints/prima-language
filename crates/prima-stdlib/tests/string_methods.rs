@@ -52,6 +52,18 @@ fn case_conversion() {
 }
 
 #[test]
+fn padding_empty_and_multi_char_fill_are_finite() {
+    // An empty fill must not loop forever; a multi-character fill uses its first character so the
+    // requested width is honored exactly (spec §18.1).
+    assert_eq!(eval_str(r#""hi".ljust(5, "")"#), "hi");
+    assert_eq!(eval_str(r#""hi".rjust(5, "")"#), "hi");
+    assert_eq!(eval_str(r#""hi".center(5, "")"#), "hi");
+    assert_eq!(eval_str(r#""hi".ljust(5, "ab")"#), "hiaaa");
+    assert_eq!(eval_str(r#""hi".rjust(5, "ab")"#), "aaahi");
+    assert_eq!(eval_str(r#""hi".center(5, "ab")"#), "ahiaa");
+}
+
+#[test]
 fn predicates() {
     assert!(eval_bool(r#""ABC123".is_upper()"#));
     assert!(!eval_bool(r#""AbC".is_upper()"#));

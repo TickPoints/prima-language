@@ -63,6 +63,29 @@ fn plot_savefig_writes_svg() {
 }
 
 #[test]
+fn plot_escapes_quotes_in_svg_attributes() {
+    let path = tmp("prima_plot_escape_test.svg");
+    remove(&path);
+    let src = format!(
+        "import plot;\n\
+         plot::plot([0.0, 1.0], [0.0, 1.0], \"l\", \"\\\" onmouseover=\\\"alert(1)\");\n\
+         plot::savefig(\"{}\");",
+        primed_str(&path.to_string_lossy())
+    );
+    assert!(run(&src), "program failed");
+    let content = fs::read_to_string(&path).expect("svg file should exist");
+    assert!(
+        !content.contains("\" onmouseover="),
+        "attribute injection: {content}"
+    );
+    assert!(
+        content.contains("&quot;"),
+        "quotes must be escaped: {content}"
+    );
+    remove(&path);
+}
+
+#[test]
 fn plot_clear_then_plot_again() {
     let p1 = tmp("prima_plot_clear1.svg");
     let p2 = tmp("prima_plot_clear2.svg");

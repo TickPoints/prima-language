@@ -8,6 +8,12 @@
 
 /// An unordered key → value mapping with hashable keys (spec §11.6); mutating methods write back.
 class Dict {
+    /// A new empty dict.
+    pub fn new() -> Self {
+        let d = { "": false };
+        d.remove("");
+        d
+    },
     /// Returns the number of entries in `self`.
     pub fn len(self) -> Integer @builtin,
     /// The value for `key`, or `None` when absent.

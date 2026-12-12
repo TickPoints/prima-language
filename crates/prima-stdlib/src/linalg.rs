@@ -421,6 +421,22 @@ fn eigen(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
     arity(args, 1, "linalg::eigen")?;
     let m = as_matrix(&args[0], "linalg::eigen")?;
     require_square(&m, "linalg::eigen")?;
+    // The backend routine is the symmetric eigensolver; feeding it a non-symmetric matrix would
+    // silently read one triangle and return a wrong spectrum. Reject the input instead.
+    let scale = m.iter().fold(0.0_f64, |acc, v| acc.max(v.abs())).max(1.0);
+    for i in 0..m.nrows() {
+        for j in 0..i {
+            if (m[(i, j)] - m[(j, i)]).abs() > 1e-12 * scale {
+                return Err(RuntimeError::invalid(
+                    "linalg::eigen".into(),
+                    ValueProblem::Unsupported {
+                        got: "non-symmetric matrix".into(),
+                        supported: "symmetric matrices",
+                    },
+                ));
+            }
+        }
+    }
     let eig = m.clone().symmetric_eigen();
     Ok(Value::Tuple(
         vec![
