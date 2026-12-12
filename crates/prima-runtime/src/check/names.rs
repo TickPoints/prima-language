@@ -15,8 +15,8 @@
 use std::collections::HashSet;
 
 use prima_syntax::ast::{
-    ClassMemberKind, ComprehensionClause, Expr, FStringPart, ImportKind, IndexItem, Param, Pattern,
-    Program, Spanned, Stmt, Type,
+    ClassMemberKind, ComprehensionClause, Expr, FStringPart, ImportItem, ImportKind, IndexItem,
+    Param, Pattern, Program, Spanned, Stmt, Type,
 };
 use prima_syntax::{Span, SyntaxWarning, parse};
 
@@ -293,6 +293,35 @@ pub(crate) fn check_program_names(
 ) {
     let mut ctx = NameCtx::new();
     ctx.modules = modules.clone();
+    // `from m import name` / `from m import *` bind names in the current scope (spec §15.3).
+    // `prima check` resolves the module separately; here we only need the bound names so the
+    // imported identifiers are not reported as `E0040`.
+    for import in &program.imports {
+        let ImportKind::From { path, items } = &import.kind else {
+            continue;
+        };
+        let key: Vec<String> = path.iter().map(|s| s.value.clone()).collect();
+        for item in items {
+            match item {
+                ImportItem::Name { name, alias } => {
+                    let bound = alias.as_ref().unwrap_or(name);
+                    ctx.bind(&bound.value, bound.span);
+                }
+                ImportItem::Star => {
+                    let exports = modules.get(&key).cloned().or_else(|| {
+                        let source = crate::stdlib::get_module_source(&key.join("::"))?;
+                        let program = parse(source).ok()?;
+                        Some(super::imports::collect_exports(&program))
+                    });
+                    if let Some(exports) = exports {
+                        for name in exports.public {
+                            ctx.bind(&name, import.span);
+                        }
+                    }
+                }
+            }
+        }
+    }
     let known = collect_known_types(program);
     check_block(src, &program.stmts, &mut ctx, errors, &known);
     for (name, span) in collect_unused(&ctx) {

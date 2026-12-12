@@ -236,6 +236,9 @@ impl Evaluator {
         let graph = ModuleGraph::load(path)?;
         self.reset_config();
         self.module_items.clear();
+        // The entry module's global policies are polluting (spec §13.1): push them before
+        // dependency modules are initialized so they observe `domain`/`undefined_handling` too.
+        self.push_module_config(graph.root.program.config.as_ref())?;
         // First evaluate each module in dependency order and collect its public items (spec §15.2).
         for dep in &graph.deps {
             if let Err(e) = self.eval_module(dep) {
@@ -258,6 +261,7 @@ impl Evaluator {
         let graph = ModuleGraph::load(path)?;
         self.reset_config();
         self.module_items.clear();
+        self.push_module_config(graph.root.program.config.as_ref())?;
         for dep in &graph.deps {
             if let Err(e) = self.eval_module(dep) {
                 self.reset_config();
@@ -338,7 +342,8 @@ impl Evaluator {
         env: &EnvRef,
         root: &ModuleUnit,
     ) -> Result<(), RuntimeError> {
-        self.push_module_config(root.program.config.as_ref())?;
+        // The caller pushes the root module's config before dependencies are evaluated, so it is
+        // already active here (and remains active for the root statements).
         for stmt in &root.program.stmts {
             if let Flow::Return(_) = self.eval_stmt(env, stmt)? {
                 return Err(RuntimeError::CompileDiagnostic {

@@ -58,6 +58,13 @@ impl Evaluator {
             }
             if segments.len() >= 2 {
                 let (class_segs, method_seg) = segments.split_at(segments.len() - 1);
+                // Builtin classes (`Dict`/`Set`/...) are loaded lazily from their embedded
+                // `core::<class>` module; associated calls must trigger that load just like method
+                // dispatch does (spec §18.1).
+                let class_name = &class_segs[class_segs.len() - 1].value;
+                if !self.class_defs.contains_key(class_name) {
+                    let _ = self.ensure_class(class_name);
+                }
                 if let Some(def) = self.resolve_class(env, class_segs) {
                     let mut arg_values = Vec::with_capacity(args.len());
                     for a in args {

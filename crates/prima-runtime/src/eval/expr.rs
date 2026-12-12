@@ -742,6 +742,14 @@ impl Evaluator {
                     _ => return crate::error::type_err("cannot order sets"),
                 }));
             }
+            (Value::Number(Number::Complex(x)), Value::Number(Number::Complex(y))) => {
+                let eq = x == y;
+                return Ok(Value::Bool(match op {
+                    BinOp::Eq => eq,
+                    BinOp::Ne => !eq,
+                    _ => return crate::error::type_err("cannot order complex numbers"),
+                }));
+            }
             _ => {}
         }
         let ord = match (a, b) {

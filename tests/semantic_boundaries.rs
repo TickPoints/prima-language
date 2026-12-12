@@ -160,6 +160,17 @@ fn char_equality_and_ordering_work() {
     assert_eq!(eval("'b' >= 'b'"), Value::Bool(true));
 }
 
+#[test]
+fn complex_equality_is_defined_but_ordering_is_rejected() {
+    assert_eq!(eval("to_complex(1) == to_complex(1)"), Value::Bool(true));
+    assert_eq!(eval("to_complex(1) != to_complex(2)"), Value::Bool(true));
+    assert!(
+        eval_err("to_complex(1) < to_complex(2)")
+            .to_string()
+            .contains("complex")
+    );
+}
+
 // ————— value-constructor arguments (spec §16.1) —————
 
 #[test]

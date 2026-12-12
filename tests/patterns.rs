@@ -167,6 +167,18 @@ fn match_on_string() {
 }
 
 #[test]
+fn char_range_patterns_match() {
+    assert_eq!(
+        eval("match 'm' { 'a'..='z' => 1, _ => 0 }"),
+        Value::Number(Number::from(1))
+    );
+    assert_eq!(
+        eval("match 'A' { 'a'..='z' => 1, _ => 0 }"),
+        Value::Number(Number::from(0))
+    );
+}
+
+#[test]
 fn variant_patterns_for_some_ok_err() {
     assert_eq!(
         eval("match Some(1) { Some(x) => x, None => -1 }"),

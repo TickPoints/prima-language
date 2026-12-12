@@ -638,7 +638,14 @@ impl<'a> Lexer<'a> {
                 depth -= 1;
                 continue;
             }
-            if depth == 0 && c == ':' && self.peek(0) != Some(b':') && spec_colon.is_none() {
+            // A format-spec colon is a single `:`; both halves of a `::` path separator stay part
+            // of the interpolation expression (spec §18.1).
+            if depth == 0
+                && c == ':'
+                && self.peek(0) != Some(b':')
+                && (self.pos < 2 || self.src[self.pos - 2] != b':')
+                && spec_colon.is_none()
+            {
                 spec_colon = Some(self.pos - 1);
                 continue;
             }

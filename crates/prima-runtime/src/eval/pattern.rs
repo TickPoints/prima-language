@@ -123,24 +123,43 @@ impl Evaluator {
                 _ => None,
             },
             Pattern::Range { lo, hi, inclusive } => {
-                let Value::Number(vn) = v else { return None };
-                let lo_n = self.eval_literal(env, lo).ok().and_then(|v| match v {
-                    Value::Number(n) => Some(n),
-                    _ => None,
-                })?;
-                let hi_n = self.eval_literal(env, hi).ok().and_then(|v| match v {
-                    Value::Number(n) => Some(n),
-                    _ => None,
-                })?;
-                let ge = self
-                    .number_cmp(vn, &lo_n)
-                    .is_some_and(|o| o != Ordering::Less);
-                let hi_ok = if *inclusive {
-                    self.number_cmp(vn, &hi_n)
-                        .is_some_and(|o| o != Ordering::Greater)
-                } else {
-                    self.number_cmp(vn, &hi_n)
-                        .is_some_and(|o| o == Ordering::Less)
+                let (ge, hi_ok) = match v {
+                    Value::Number(vn) => {
+                        let lo_n = self.eval_literal(env, lo).ok().and_then(|v| match v {
+                            Value::Number(n) => Some(n),
+                            _ => None,
+                        })?;
+                        let hi_n = self.eval_literal(env, hi).ok().and_then(|v| match v {
+                            Value::Number(n) => Some(n),
+                            _ => None,
+                        })?;
+                        let ge = self
+                            .number_cmp(vn, &lo_n)
+                            .is_some_and(|o| o != Ordering::Less);
+                        let hi_ok = if *inclusive {
+                            self.number_cmp(vn, &hi_n)
+                                .is_some_and(|o| o != Ordering::Greater)
+                        } else {
+                            self.number_cmp(vn, &hi_n)
+                                .is_some_and(|o| o == Ordering::Less)
+                        };
+                        (ge, hi_ok)
+                    }
+                    // Range patterns also apply to comparable char literals (spec §4.4).
+                    Value::Char(vc) => {
+                        let lo_c = self.eval_literal(env, lo).ok().and_then(|v| match v {
+                            Value::Char(c) => Some(c),
+                            _ => None,
+                        })?;
+                        let hi_c = self.eval_literal(env, hi).ok().and_then(|v| match v {
+                            Value::Char(c) => Some(c),
+                            _ => None,
+                        })?;
+                        let ge = *vc >= lo_c;
+                        let hi_ok = if *inclusive { *vc <= hi_c } else { *vc < hi_c };
+                        (ge, hi_ok)
+                    }
+                    _ => return None,
                 };
                 if ge && hi_ok { Some(vec![]) } else { None }
             }

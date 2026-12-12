@@ -359,6 +359,25 @@ fn doc_comment_renders_in_doc_output() {
 }
 
 #[test]
+fn run_emits_overload_warning() {
+    let mut file = std::env::temp_dir();
+    file.push(format!("prima_warn_{}.pra", std::process::id()));
+    std::fs::write(
+        &file,
+        "class V { pub x: F64 }\nimpl ops::Add for V { fn add(self, rhs) -> V { V { x: self.x } } }\nlet a = V { x: 1 };\na + a;\n",
+    )
+    .unwrap();
+    Command::cargo_bin("prima")
+        .unwrap()
+        .arg("run")
+        .arg(&file)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("W0005"));
+    let _ = std::fs::remove_file(&file);
+}
+
+#[test]
 fn run_method_error_attaches_doc_note_and_did_you_mean() {
     // A failed `String` method call renders a note with the suggested method's doc (spec §16.4).
     let mut file = std::env::temp_dir();

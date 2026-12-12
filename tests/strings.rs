@@ -28,6 +28,15 @@ fn fstring_interpolates_expressions() {
 }
 
 #[test]
+fn fstring_allows_qualified_paths() {
+    // A `::` path separator must not be mistaken for a format-spec colon (spec §18.1).
+    assert_eq!(
+        eval("import num;\nf\"{num::gcd(12, 18)}\""),
+        Value::String("6".into())
+    );
+}
+
+#[test]
 fn fstring_escaped_braces() {
     assert_eq!(eval_str("f\"{{literal braces}}\""), "{literal braces}");
     assert_eq!(eval_str("f\"{1} and {{2}}\""), "1 and {2}");
