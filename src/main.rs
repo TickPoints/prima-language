@@ -107,7 +107,7 @@ enum Command {
         #[arg(long)]
         test: bool,
         /// With `--test`: also execute each doc block and compare to its `// expect:` line.
-        #[arg(long)]
+        #[arg(long, requires = "test")]
         run: bool,
     },
     /// Create a new project skeleton in `<name>/` (spec §20).
