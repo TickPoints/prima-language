@@ -1,0 +1,306 @@
+//! `iter`: array-processing helpers (chunks, windows, flattening, deduplication, rotations,
+//! search, permutations, combinations). Pure Prima; no Rust implementation.
+//!
+//! Functions take `Array<Value>` and return new arrays — none of them mutate their input. Operations
+//! that need a size (`chunks`, `windows`) or a sorted input (`binary_search`) return `Result` with a
+//! diagnostic string instead of panicking.
+
+/// Append one element to `out`, expanding a nested array by one level.
+fn flatten_one(out: Array<Value>, v: Value) -> Array<Value> {
+    if let [..] = v {
+        return out + [y for y in v];
+    }
+    out + [v]
+}
+
+/// Append one element to `out`, expanding nested arrays recursively.
+fn flatten_deep_one(out: Array<Value>, v: Value) -> Array<Value> {
+    if let [..] = v {
+        return out + flatten_deep(v);
+    }
+    out + [v]
+}
+
+/// Split `xs` into consecutive chunks of `size`; the last chunk may be shorter.
+///
+/// ```pra
+/// import iter;
+/// println(iter::chunks([1, 2, 3, 4, 5], 2));
+/// // expect: [[1, 2], [3, 4], [5]]
+/// ```
+pub fn chunks(xs: Array<Value>, size: Integer) -> Result<Array<Array<Value>>, String> {
+    if size < 1 {
+        return Err("chunks: size must be >= 1");
+    }
+    let out = [];
+    let i = 0;
+    while i < xs.len() {
+        let mut end = i + size;
+        if end > xs.len() {
+            end = xs.len();
+        }
+        out.push(xs[i..end]);
+        i += size;
+    }
+    Ok(out)
+}
+
+/// Every consecutive window of `size` elements from `xs`; empty when `size > len`.
+///
+/// ```pra
+/// import iter;
+/// println(iter::windows([1, 2, 3, 4], 2));
+/// // expect: [[1, 2], [2, 3], [3, 4]]
+/// ```
+pub fn windows(xs: Array<Value>, size: Integer) -> Result<Array<Array<Value>>, String> {
+    if size < 1 {
+        return Err("windows: size must be >= 1");
+    }
+    let out = [];
+    let i = 0;
+    while i + size <= xs.len() {
+        out.push(xs[i..i + size]);
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// Flatten one level: array elements are expanded, non-array elements are kept.
+///
+/// ```pra
+/// import iter;
+/// println(iter::flatten([1, [2, 3], 4]));
+/// // expect: [1, 2, 3, 4]
+/// ```
+pub fn flatten(xs: Array<Value>) -> Array<Value> {
+    let out = [];
+    let i = 0;
+    while i < xs.len() {
+        out = flatten_one(out, xs[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Flatten nested arrays recursively.
+///
+/// ```pra
+/// import iter;
+/// println(iter::flatten_deep([1, [2, [3, 4]]]));
+/// // expect: [1, 2, 3, 4]
+/// ```
+pub fn flatten_deep(xs: Array<Value>) -> Array<Value> {
+    let out = [];
+    let i = 0;
+    while i < xs.len() {
+        out = flatten_deep_one(out, xs[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Remove duplicate elements, keeping each value's first occurrence.
+///
+/// Elements must be hashable (`Number`/`String`/`Char`/`Bool`/`Expr`/`Symbol`); an unhashable
+/// element (array/dict/set) raises the usual `R0009` runtime error.
+///
+/// ```pra
+/// import iter;
+/// println(iter::unique([3, 1, 3, 2, 1]));
+/// // expect: [3, 1, 2]
+/// ```
+pub fn unique(xs: Array<Value>) -> Array<Value> {
+    let seen = {0};
+    seen.discard(0);
+    let out = [];
+    let i = 0;
+    while i < xs.len() {
+        let x = xs[i];
+        if !seen.contains(x) {
+            seen.add(x);
+            out.push(x);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Remove only adjacent duplicate elements.
+///
+/// ```pra
+/// import iter;
+/// println(iter::dedup([1, 1, 2, 2, 1]));
+/// // expect: [1, 2, 1]
+/// ```
+pub fn dedup(xs: Array<Value>) -> Array<Value> {
+    let out = [];
+    let i = 0;
+    while i < xs.len() {
+        if i == 0 || xs[i] != xs[i - 1] {
+            out.push(xs[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Rotate `xs` left by `n` positions (negative `n` rotates right).
+///
+/// ```pra
+/// import iter;
+/// println(iter::rotate_left([1, 2, 3, 4], 1));
+/// // expect: [2, 3, 4, 1]
+/// ```
+pub fn rotate_left(xs: Array<Value>, n: Integer) -> Array<Value> {
+    let len = xs.len();
+    if len == 0 {
+        return [];
+    }
+    let mut k = n % len;
+    while k < 0 {
+        k += len;
+    }
+    xs[k..] + xs[..k]
+}
+
+/// Rotate `xs` right by `n` positions (negative `n` rotates left).
+///
+/// ```pra
+/// import iter;
+/// println(iter::rotate_right([1, 2, 3, 4], 1));
+/// // expect: [4, 1, 2, 3]
+/// ```
+pub fn rotate_right(xs: Array<Value>, n: Integer) -> Array<Value> {
+    rotate_left(xs, -n)
+}
+
+/// The first `n` elements; `n <= 0` is empty and `n >= len` is the whole array.
+///
+/// ```pra
+/// import iter;
+/// println(iter::take([1, 2, 3, 4], 2));
+/// // expect: [1, 2]
+/// ```
+pub fn take(xs: Array<Value>, n: Integer) -> Array<Value> {
+    if n <= 0 {
+        return [];
+    }
+    if n >= xs.len() {
+        return xs;
+    }
+    xs[..n]
+}
+
+/// All but the first `n` elements; `n <= 0` is the whole array and `n >= len` is empty.
+///
+/// ```pra
+/// import iter;
+/// println(iter::drop([1, 2, 3, 4], 2));
+/// // expect: [3, 4]
+/// ```
+pub fn drop(xs: Array<Value>, n: Integer) -> Array<Value> {
+    if n <= 0 {
+        return xs;
+    }
+    if n >= xs.len() {
+        return [];
+    }
+    xs[n..]
+}
+
+/// Binary-search a sorted, ascending array; returns the index of `target`.
+///
+/// ```pra
+/// import iter;
+/// println(iter::binary_search([1, 3, 5, 7], 5));
+/// // expect: 2
+/// ```
+pub fn binary_search(xs: Array<Value>, target: Value) -> Result<Integer, String> {
+    let i = 1;
+    while i < xs.len() {
+        if xs[i] < xs[i - 1] {
+            return Err("binary_search: input is not sorted");
+        }
+        i += 1;
+    }
+    let mut lo = 0;
+    let mut hi = xs.len();
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if xs[mid] == target {
+            return Ok(mid);
+        }
+        if xs[mid] < target {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    Err("binary_search: not found")
+}
+
+/// All ordered selections of `k` elements from `xs`.
+///
+/// `k == 0` yields `[[]]`; `k > len` yields `[]`; negative `k` is an error.
+///
+/// ```pra
+/// import iter;
+/// println(iter::permutations([1, 2], 2));
+/// // expect: [[1, 2], [2, 1]]
+/// ```
+pub fn permutations(xs: Array<Value>, k: Integer) -> Result<Array<Array<Value>>, String> {
+    if k < 0 {
+        return Err("permutations: k must be >= 0");
+    }
+    if k > xs.len() {
+        return Ok([]);
+    }
+    if k == 0 {
+        return Ok([[]]);
+    }
+    let out = [];
+    let i = 0;
+    while i < xs.len() {
+        let rest = xs[..i] + xs[i + 1..];
+        let sub = permutations(rest, k - 1)?;
+        let j = 0;
+        while j < sub.len() {
+            out.push([xs[i]] + sub[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// All unordered selections of `k` elements from `xs`, in lexicographic order.
+///
+/// `k == 0` yields `[[]]`; `k > len` yields `[]`; negative `k` is an error.
+///
+/// ```pra
+/// import iter;
+/// println(iter::combinations([1, 2, 3], 2));
+/// // expect: [[1, 2], [1, 3], [2, 3]]
+/// ```
+pub fn combinations(xs: Array<Value>, k: Integer) -> Result<Array<Array<Value>>, String> {
+    if k < 0 {
+        return Err("combinations: k must be >= 0");
+    }
+    if k > xs.len() {
+        return Ok([]);
+    }
+    if k == 0 {
+        return Ok([[]]);
+    }
+    let first = xs[0];
+    let rest = xs[1..];
+    let included = combinations(rest, k - 1)?;
+    let without = combinations(rest, k)?;
+    let out = [];
+    let i = 0;
+    while i < included.len() {
+        out.push([first] + included[i]);
+        i += 1;
+    }
+    Ok(out + without)
+}
