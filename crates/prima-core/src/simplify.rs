@@ -5,6 +5,52 @@ use crate::builtins::BuiltinSymbols;
 use crate::expr_pool::{ExprData, ExprId, ExprPool};
 use crate::number::Number;
 
+/// Pre-interned symbol/constant node ids reused across one simplification pass, so the recursive
+/// rules do not hash-cons the same handful of nodes on every visited expression.
+struct CachedIds {
+    sqrt: ExprId,
+    e: ExprId,
+    sin: ExprId,
+    cos: ExprId,
+    tan: ExprId,
+    exp: ExprId,
+    log: ExprId,
+    ln: ExprId,
+    abs: ExprId,
+    i: ExprId,
+    zero: ExprId,
+    one: ExprId,
+    two: ExprId,
+    minus_one: ExprId,
+}
+
+impl CachedIds {
+    fn new(pool: &ExprPool, builtins: &BuiltinSymbols) -> CachedIds {
+        CachedIds {
+            sqrt: pool.symbol(builtins.sqrt),
+            e: pool.symbol(builtins.e),
+            sin: pool.symbol(builtins.sin),
+            cos: pool.symbol(builtins.cos),
+            tan: pool.symbol(builtins.tan),
+            exp: pool.symbol(builtins.exp),
+            log: pool.symbol(builtins.log),
+            ln: pool.symbol(builtins.ln),
+            abs: pool.symbol(builtins.abs),
+            i: pool.symbol(builtins.i),
+            zero: pool.integer(0),
+            one: pool.integer(1),
+            two: pool.integer(2),
+            minus_one: pool.integer(-1),
+        }
+    }
+}
+
+struct SimplifyCtx<'a> {
+    pool: &'a ExprPool,
+    builtins: &'a BuiltinSymbols,
+    ids: CachedIds,
+}
+
 /// Full simplification (spec §8.3 levels 2/3): fold recursively, then apply rules on demand —
 /// `Pow(sqrt(x), 2) → x`, Euler's `e^{iθ} → cos + i·sin`, constant folding for `sin/cos/exp/log/ln/abs/sqrt`,
 /// `Pow(x, 1/2) → \sqrt{x}`. Simplification never changes the mathematical value.
@@ -17,46 +63,55 @@ pub fn simplify(pool: &ExprPool, builtins: &BuiltinSymbols, id: ExprId) -> ExprI
 /// merging) always holds. Level `>= 2` enables the symbolic rules (builtin constant folding,
 /// `sqrt`-elimination, Euler's formula); level `3` is a superset for future rationalization rules.
 pub fn simplify_at(pool: &ExprPool, builtins: &BuiltinSymbols, id: ExprId, level: u8) -> ExprId {
-    let node = match pool.get(id) {
+    let ctx = SimplifyCtx {
+        pool,
+        builtins,
+        ids: CachedIds::new(pool, builtins),
+    };
+    simplify_node(&ctx, id, level)
+}
+
+fn simplify_node(ctx: &SimplifyCtx<'_>, id: ExprId, level: u8) -> ExprId {
+    let pool = ctx.pool;
+    let node = match pool.get_shared(id) {
         Some(n) => n,
         None => return id,
     };
-    match node {
+    match node.as_ref() {
         ExprData::Add(items) => {
             if items.is_empty() {
                 return id;
             }
-            let mut acc = simplify_at(pool, builtins, items[0], level);
-            for &it in &items[1..] {
-                let s = simplify_at(pool, builtins, it, level);
-                acc = pool.add2(acc, s);
-            }
-            acc
+            let simplified: Vec<ExprId> = items
+                .iter()
+                .map(|&it| simplify_node(ctx, it, level))
+                .collect();
+            pool.add_n(&simplified)
         }
         ExprData::Mul(items) => {
             if items.is_empty() {
                 return id;
             }
-            let mut acc = simplify_at(pool, builtins, items[0], level);
-            for &it in &items[1..] {
-                let s = simplify_at(pool, builtins, it, level);
-                acc = pool.mul2(acc, s);
-            }
-            acc
+            let simplified: Vec<ExprId> = items
+                .iter()
+                .map(|&it| simplify_node(ctx, it, level))
+                .collect();
+            pool.mul_n(&simplified)
         }
         ExprData::Pow { base, exp } => {
-            let b = simplify_at(pool, builtins, base, level);
-            let e = simplify_at(pool, builtins, exp, level);
+            let (base, exp) = (*base, *exp);
+            let b = simplify_node(ctx, base, level);
+            let e = simplify_node(ctx, exp, level);
             if level >= 2 {
-                if let Some(ExprData::Apply { f, args }) = pool.get(b)
-                    && f == pool.symbol(builtins.sqrt)
+                if let Some(ExprData::Apply { f, args }) = pool.get_shared(b).as_deref()
+                    && *f == ctx.ids.sqrt
                     && args.len() == 1
-                    && e == pool.integer(2)
+                    && e == ctx.ids.two
                 {
-                    return simplify_at(pool, builtins, args[0], level);
+                    return simplify_node(ctx, args[0], level);
                 }
-                if b == pool.symbol(builtins.e)
-                    && let Some(r) = euler(pool, builtins, e)
+                if b == ctx.ids.e
+                    && let Some(r) = euler(ctx, e)
                 {
                     return r;
                 }
@@ -64,12 +119,13 @@ pub fn simplify_at(pool: &ExprPool, builtins: &BuiltinSymbols, id: ExprId, level
             pool.pow2(b, e)
         }
         ExprData::Apply { f, args } => {
+            let f = *f;
             let mut new_args = Vec::with_capacity(args.len());
             for &a in args.iter() {
-                new_args.push(simplify_at(pool, builtins, a, level));
+                new_args.push(simplify_node(ctx, a, level));
             }
             if level >= 2
-                && let Some(r) = apply_rule(pool, builtins, f, &new_args)
+                && let Some(r) = apply_rule(ctx, f, &new_args)
             {
                 return r;
             }
@@ -79,17 +135,14 @@ pub fn simplify_at(pool: &ExprPool, builtins: &BuiltinSymbols, id: ExprId, level
     }
 }
 
-fn apply_rule(
-    pool: &ExprPool,
-    builtins: &BuiltinSymbols,
-    f: ExprId,
-    args: &[ExprId],
-) -> Option<ExprId> {
+fn apply_rule(ctx: &SimplifyCtx<'_>, f: ExprId, args: &[ExprId]) -> Option<ExprId> {
+    let pool = ctx.pool;
+    let ids = &ctx.ids;
     if args.len() != 1 {
         return None;
     }
     let arg = args[0];
-    if f == pool.symbol(builtins.sqrt) {
+    if f == ids.sqrt {
         if let Some(n) = pool.const_number(arg)
             && let Some(s) = n.sqrt()
         {
@@ -97,15 +150,12 @@ fn apply_rule(
         }
         return None;
     }
-    let sin = pool.symbol(builtins.sin);
-    let cos = pool.symbol(builtins.cos);
-    let tan = pool.symbol(builtins.tan);
-    if f == sin || f == cos || f == tan {
-        if let Some((c, s)) = trig_of_angle(pool, builtins, arg) {
-            if f == sin {
+    if f == ids.sin || f == ids.cos || f == ids.tan {
+        if let Some((c, s)) = trig_of_angle(ctx, arg) {
+            if f == ids.sin {
                 return Some(pool.number(&s));
             }
-            if f == cos {
+            if f == ids.cos {
                 return Some(pool.number(&c));
             }
             if !c.is_zero() {
@@ -114,22 +164,22 @@ fn apply_rule(
         }
         return None;
     }
-    if f == pool.symbol(builtins.exp) {
-        if arg == pool.integer(0) {
-            return Some(pool.integer(1));
+    if f == ids.exp {
+        if arg == ids.zero {
+            return Some(ids.one);
         }
         return None;
     }
-    if f == pool.symbol(builtins.log) || f == pool.symbol(builtins.ln) {
-        if arg == pool.integer(1) {
-            return Some(pool.integer(0));
+    if f == ids.log || f == ids.ln {
+        if arg == ids.one {
+            return Some(ids.zero);
         }
-        if arg == pool.symbol(builtins.e) {
-            return Some(pool.integer(1));
+        if arg == ids.e {
+            return Some(ids.one);
         }
         return None;
     }
-    if f == pool.symbol(builtins.abs) {
+    if f == ids.abs {
         if let Some(n) = pool.const_number(arg) {
             return Some(pool.number(&n.abs()));
         }
@@ -139,23 +189,16 @@ fn apply_rule(
 }
 
 /// An angle of the form `k·\pi`: extract the rational coefficient k, then consult the exact trig table (spec §7 built-in symbol simplification).
-fn trig_of_angle(
-    pool: &ExprPool,
-    builtins: &BuiltinSymbols,
-    expr: ExprId,
-) -> Option<(Number, Number)> {
-    let c = rational_pi_coefficient(pool, builtins, expr)?;
+fn trig_of_angle(ctx: &SimplifyCtx<'_>, expr: ExprId) -> Option<(Number, Number)> {
+    let c = rational_pi_coefficient(ctx, expr)?;
     exact_trig(&c)
 }
 
-fn rational_pi_coefficient(
-    pool: &ExprPool,
-    builtins: &BuiltinSymbols,
-    expr: ExprId,
-) -> Option<BigRational> {
-    let node = pool.get(expr)?;
-    match node {
-        ExprData::Symbol(s) if s == builtins.pi => {
+fn rational_pi_coefficient(ctx: &SimplifyCtx<'_>, expr: ExprId) -> Option<BigRational> {
+    let pool = ctx.pool;
+    let node = pool.get_shared(expr)?;
+    match node.as_ref() {
+        ExprData::Symbol(s) if *s == ctx.builtins.pi => {
             Some(BigRational::new(BigInt::from(1), BigInt::from(1)))
         }
         ExprData::Integer(_) | ExprData::Rational(_) | ExprData::Real(_) => {
@@ -170,8 +213,9 @@ fn rational_pi_coefficient(
             let mut coeff: Option<BigRational> = None;
             let mut found_pi = false;
             for &it in items.iter() {
-                match pool.get(it)? {
-                    ExprData::Symbol(s) if s == builtins.pi => found_pi = true,
+                let item = pool.get_shared(it)?;
+                match item.as_ref() {
+                    ExprData::Symbol(s) if *s == ctx.builtins.pi => found_pi = true,
                     ExprData::Integer(_) | ExprData::Rational(_) => {
                         let c = match pool.const_number(it)? {
                             Number::Integer(i) => BigRational::from_integer(*i),
@@ -219,10 +263,13 @@ fn exact_trig(c: &BigRational) -> Option<(Number, Number)> {
 }
 
 /// Euler's formula (spec §7.4): fold `e^{iθ}` into `cosθ + i·sinθ` using the exact trig values of θ.
-fn euler(pool: &ExprPool, builtins: &BuiltinSymbols, z: ExprId) -> Option<ExprId> {
-    let i = pool.symbol(builtins.i);
-    let theta = match pool.get(z)? {
-        ExprData::Symbol(s) if s == builtins.i => return None,
+fn euler(ctx: &SimplifyCtx<'_>, z: ExprId) -> Option<ExprId> {
+    let pool = ctx.pool;
+    let ids = &ctx.ids;
+    let i = ids.i;
+    let z_node = pool.get_shared(z)?;
+    let theta = match z_node.as_ref() {
+        ExprData::Symbol(s) if *s == ctx.builtins.i => return None,
         ExprData::Mul(items) => {
             let mut theta_items = Vec::new();
             let mut has_i = false;
@@ -244,13 +291,13 @@ fn euler(pool: &ExprPool, builtins: &BuiltinSymbols, z: ExprId) -> Option<ExprId
         }
         _ => return None,
     };
-    let (c, s) = trig_of_angle(pool, builtins, theta)?;
+    let (c, s) = trig_of_angle(ctx, theta)?;
     if s == Number::from(0) {
         Some(pool.number(&c))
     } else if c == Number::from(0) && s == Number::from(1) {
         Some(i)
     } else if c == Number::from(0) && s == Number::from(-1) {
-        Some(pool.mul2(pool.integer(-1), i))
+        Some(pool.mul2(ids.minus_one, i))
     } else {
         None
     }

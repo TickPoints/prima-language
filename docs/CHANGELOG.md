@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Symbolic simplification and rendering reuse shared interned expression nodes, hash pool buckets
+  with FxHash, cache builtin node ids per simplification pass, and canonicalize/order in one pass.
+
 ## [0.7.5] - 2026-12-19
 
 ### Added

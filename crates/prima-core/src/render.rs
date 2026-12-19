@@ -125,11 +125,12 @@ pub fn render_text(pool: &ExprPool, symbols: &SymbolTable, id: ExprId, unicode: 
         }
     }
     fn go(pool: &ExprPool, symbols: &SymbolTable, id: ExprId, unicode: bool, parent: u8) -> String {
-        let (prec, text) = match pool.get(id) {
+        let node = pool.get_shared(id);
+        let (prec, text) = match node.as_deref() {
             Some(ExprData::Symbol(s)) => (
                 4,
                 name(
-                    &symbols.name(s).unwrap_or_else(|| format!("?{}", s.0)),
+                    &symbols.name(*s).unwrap_or_else(|| format!("?{}", s.0)),
                     unicode,
                 ),
             ),
@@ -138,8 +139,8 @@ pub fn render_text(pool: &ExprPool, symbols: &SymbolTable, id: ExprId, unicode: 
                 let sign = if r.is_negative() { "-" } else { "" };
                 (2, format!("{sign}({})/({})", r.numer().abs(), r.denom()))
             }
-            Some(ExprData::Real(Real::F64(f))) => (if f < 0.0 { 2 } else { 4 }, f.to_string()),
-            Some(ExprData::Real(Real::F32(f))) => (if f < 0.0 { 2 } else { 4 }, f.to_string()),
+            Some(ExprData::Real(Real::F64(f))) => (if *f < 0.0 { 2 } else { 4 }, f.to_string()),
+            Some(ExprData::Real(Real::F32(f))) => (if *f < 0.0 { 2 } else { 4 }, f.to_string()),
             Some(ExprData::Add(items)) => {
                 let mut text = String::new();
                 for &item in items.iter() {
@@ -161,7 +162,7 @@ pub fn render_text(pool: &ExprPool, symbols: &SymbolTable, id: ExprId, unicode: 
                 let mut parts = Vec::new();
                 for &item in items.iter() {
                     if items.len() > 1
-                        && matches!(pool.get(item), Some(ExprData::Integer(i)) if *i == BigInt::from(-1))
+                        && matches!(pool.get_shared(item).as_deref(), Some(ExprData::Integer(i)) if i.as_ref() == &BigInt::from(-1))
                     {
                         neg = !neg;
                     } else {
@@ -188,15 +189,15 @@ pub fn render_text(pool: &ExprPool, symbols: &SymbolTable, id: ExprId, unicode: 
                 3,
                 format!(
                     "{}^({})",
-                    go(pool, symbols, base, unicode, 4),
-                    go(pool, symbols, exp, unicode, 0)
+                    go(pool, symbols, *base, unicode, 4),
+                    go(pool, symbols, *exp, unicode, 0)
                 ),
             ),
             Some(ExprData::Apply { f, args }) => (
                 4,
                 format!(
                     "{}({})",
-                    go(pool, symbols, f, unicode, 4),
+                    go(pool, symbols, *f, unicode, 4),
                     args.iter()
                         .map(|&i| go(pool, symbols, i, unicode, 0))
                         .collect::<Vec<_>>()
@@ -218,16 +219,19 @@ pub fn render_text(pool: &ExprPool, symbols: &SymbolTable, id: ExprId, unicode: 
 /// ExprDAG → LaTeX view (spec §8.3 level 0, preserving the original form). TeX names come from the symbol table (spec §7);
 /// rendering is just a view conversion, decoupled from the reverse parsing of `tex"..."` (spec §4.9).
 pub fn render_latex(pool: &ExprPool, symbols: &SymbolTable, id: ExprId) -> String {
-    match pool.get(id) {
-        Some(ExprData::Symbol(s)) => symbols.name(s).unwrap_or_else(|| format!("?{}", s.0)),
+    let node = pool.get_shared(id);
+    match node.as_deref() {
+        Some(ExprData::Symbol(s)) => symbols.name(*s).unwrap_or_else(|| format!("?{}", s.0)),
         Some(ExprData::Integer(i)) => i.to_string(),
-        Some(ExprData::Rational(r)) => render_number(&Number::Rational(Box::new(*r.clone()))),
+        Some(ExprData::Rational(r)) => {
+            render_number(&Number::Rational(Box::new(r.as_ref().clone())))
+        }
         Some(ExprData::Real(Real::F64(f))) => f.to_string(),
         Some(ExprData::Real(Real::F32(f))) => f.to_string(),
-        Some(ExprData::Add(items)) => render_add(pool, symbols, &items),
-        Some(ExprData::Mul(items)) => render_mul(pool, symbols, &items),
-        Some(ExprData::Pow { base, exp }) => render_pow(pool, symbols, base, exp),
-        Some(ExprData::Apply { f, args }) => render_apply(pool, symbols, f, &args),
+        Some(ExprData::Add(items)) => render_add(pool, symbols, items),
+        Some(ExprData::Mul(items)) => render_mul(pool, symbols, items),
+        Some(ExprData::Pow { base, exp }) => render_pow(pool, symbols, *base, *exp),
+        Some(ExprData::Apply { f, args }) => render_apply(pool, symbols, *f, args),
         Some(ExprData::Indeterminate(_)) => "\\text{indeterminate}".into(),
         None => "?".into(),
     }
@@ -235,7 +239,7 @@ pub fn render_latex(pool: &ExprPool, symbols: &SymbolTable, id: ExprId) -> Strin
 
 fn render_add(pool: &ExprPool, symbols: &SymbolTable, items: &[ExprId]) -> String {
     let mut ordered: Vec<ExprId> = items.to_vec();
-    ordered.sort_by_key(|&id| match pool.get(id) {
+    ordered.sort_by_cached_key(|&id| match pool.get_shared(id).as_deref() {
         Some(ExprData::Integer(_) | ExprData::Rational(_) | ExprData::Real(_)) => (1u8, 0u8),
         Some(ExprData::Symbol(_)) => (0u8, 1u8),
         _ => (0u8, 0u8),
@@ -254,13 +258,18 @@ fn render_add(pool: &ExprPool, symbols: &SymbolTable, items: &[ExprId]) -> Strin
 }
 
 fn render_signed(pool: &ExprPool, symbols: &SymbolTable, id: ExprId) -> String {
-    match pool.get(id) {
-        Some(ExprData::Integer(i)) if *i < BigInt::from(0) => format!("- {}", -(*i)),
-        Some(ExprData::Rational(r)) if *r < BigRational::new(BigInt::from(0), BigInt::from(1)) => {
+    let node = pool.get_shared(id);
+    match node.as_deref() {
+        Some(ExprData::Integer(i)) if i.as_ref() < &BigInt::from(0) => {
+            format!("- {}", -i.as_ref())
+        }
+        Some(ExprData::Rational(r))
+            if r.as_ref() < &BigRational::new(BigInt::from(0), BigInt::from(1)) =>
+        {
             format!("- {}", render_number(&Number::Rational(Box::new(r.abs()))))
         }
-        Some(ExprData::Real(Real::F64(f))) if f < 0.0 => format!("- {}", -f),
-        Some(ExprData::Real(Real::F32(f))) if f < 0.0 => format!("- {}", -f),
+        Some(ExprData::Real(Real::F64(f))) if *f < 0.0 => format!("- {}", -f),
+        Some(ExprData::Real(Real::F32(f))) if *f < 0.0 => format!("- {}", -f),
         _ => {
             let s = render_latex(pool, symbols, id);
             if s.starts_with('-') {
@@ -276,8 +285,10 @@ fn render_mul(pool: &ExprPool, symbols: &SymbolTable, items: &[ExprId]) -> Strin
     let mut neg = false;
     let mut parts = Vec::new();
     for &item in items.iter() {
-        match pool.get(item) {
-            Some(ExprData::Integer(i)) if *i == BigInt::from(-1) && items.len() > 1 => neg = !neg,
+        match pool.get_shared(item).as_deref() {
+            Some(ExprData::Integer(i)) if i.as_ref() == &BigInt::from(-1) && items.len() > 1 => {
+                neg = !neg
+            }
             _ => {
                 let s = render_latex(pool, symbols, item);
                 if is_atomic(pool, item) {
@@ -298,7 +309,7 @@ fn render_mul(pool: &ExprPool, symbols: &SymbolTable, items: &[ExprId]) -> Strin
 
 fn is_atomic(pool: &ExprPool, id: ExprId) -> bool {
     matches!(
-        pool.get(id),
+        pool.get_shared(id).as_deref(),
         Some(
             ExprData::Symbol(_) | ExprData::Integer(_) | ExprData::Rational(_) | ExprData::Real(_)
         )
@@ -320,8 +331,8 @@ fn render_pow(pool: &ExprPool, symbols: &SymbolTable, base: ExprId, exp: ExprId)
 }
 
 fn render_apply(pool: &ExprPool, symbols: &SymbolTable, f: ExprId, args: &[ExprId]) -> String {
-    let name = match pool.get(f) {
-        Some(ExprData::Symbol(s)) => symbols.name(s).unwrap_or_else(|| "f".to_string()),
+    let name = match pool.get_shared(f).as_deref() {
+        Some(ExprData::Symbol(s)) => symbols.name(*s).unwrap_or_else(|| "f".to_string()),
         _ => "f".to_string(),
     };
     let arg_strs: Vec<String> = args

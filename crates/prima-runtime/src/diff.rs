@@ -16,14 +16,17 @@ pub const L_HOPITAL_MAX_ITER: usize = 8;
 
 /// Whether every application in a DAG has a differentiation rule.
 pub(crate) fn supports_derivative(pool: &ExprPool, builtins: &BuiltinSymbols, id: ExprId) -> bool {
-    match pool.get(id) {
-        Some(ExprData::Add(items) | ExprData::Mul(items)) => items
+    let Some(node) = pool.get_shared(id) else {
+        return false;
+    };
+    match node.as_ref() {
+        ExprData::Add(items) | ExprData::Mul(items) => items
             .iter()
             .all(|&item| supports_derivative(pool, builtins, item)),
-        Some(ExprData::Pow { base, exp }) => {
-            supports_derivative(pool, builtins, base) && supports_derivative(pool, builtins, exp)
+        ExprData::Pow { base, exp } => {
+            supports_derivative(pool, builtins, *base) && supports_derivative(pool, builtins, *exp)
         }
-        Some(ExprData::Apply { f, args }) => {
+        ExprData::Apply { f, args } => {
             args.len() == 1
                 && [
                     builtins.sin,
@@ -36,11 +39,10 @@ pub(crate) fn supports_derivative(pool: &ExprPool, builtins: &BuiltinSymbols, id
                     builtins.abs,
                 ]
                 .iter()
-                .any(|&symbol| f == pool.symbol(symbol))
+                .any(|&symbol| *f == pool.symbol(symbol))
                 && supports_derivative(pool, builtins, args[0])
         }
-        Some(_) => true,
-        None => false,
+        _ => true,
     }
 }
 
@@ -48,11 +50,12 @@ pub(crate) fn supports_derivative(pool: &ExprPool, builtins: &BuiltinSymbols, id
 pub fn derivative(pool: &ExprPool, builtins: &BuiltinSymbols, expr: ExprId, x: SymbolId) -> ExprId {
     let zero = pool.integer(0);
     let one = pool.integer(1);
-    match pool.get(expr) {
+    let node = pool.get_shared(expr);
+    match node.as_deref() {
         None => zero,
         Some(ExprData::Integer(_) | ExprData::Rational(_) | ExprData::Real(_)) => zero,
         Some(ExprData::Symbol(s)) => {
-            if s == x {
+            if *s == x {
                 one
             } else {
                 zero
@@ -86,6 +89,7 @@ pub fn derivative(pool: &ExprPool, builtins: &BuiltinSymbols, expr: ExprId, x: S
             acc
         }
         Some(ExprData::Pow { base, exp }) => {
+            let (base, exp) = (*base, *exp);
             if !contains_symbol(pool, exp, x) {
                 // Power rule: n·u^(n-1)·u'
                 let n_minus_1 = pool.sub2(exp, one);
@@ -114,7 +118,7 @@ pub fn derivative(pool: &ExprPool, builtins: &BuiltinSymbols, expr: ExprId, x: S
                 return zero;
             }
             let arg = args[0];
-            let fprime = function_derivative(pool, builtins, f, arg);
+            let fprime = function_derivative(pool, builtins, *f, arg);
             let inner = derivative(pool, builtins, arg, x);
             pool.mul2(fprime, inner)
         }
@@ -151,19 +155,19 @@ pub fn free_symbols(pool: &ExprPool, builtins: &BuiltinSymbols, expr: ExprId) ->
     let mut out = Vec::new();
     let mut stack = vec![expr];
     while let Some(id) = stack.pop() {
-        if let Some(node) = pool.get(id) {
-            match node {
+        if let Some(node) = pool.get_shared(id) {
+            match node.as_ref() {
                 ExprData::Symbol(s) => {
-                    if !constants.contains(&s) && seen.insert(s) {
-                        out.push(s);
+                    if !constants.contains(s) && seen.insert(*s) {
+                        out.push(*s);
                     }
                 }
-                ExprData::Add(items) | ExprData::Mul(items) => stack.extend(items.iter()),
+                ExprData::Add(items) | ExprData::Mul(items) => stack.extend(items.iter().copied()),
                 ExprData::Pow { base, exp } => {
-                    stack.push(base);
-                    stack.push(exp);
+                    stack.push(*base);
+                    stack.push(*exp);
                 }
-                ExprData::Apply { args, .. } => stack.extend(args.iter()),
+                ExprData::Apply { args, .. } => stack.extend(args.iter().copied()),
                 _ => {}
             }
         }
@@ -203,10 +207,11 @@ pub fn limit(
 
 /// Replace every occurrence of symbol `x` in `expr` with `value` (spec §19.4 substitution).
 pub fn substitute(pool: &ExprPool, id: ExprId, x: SymbolId, value: ExprId) -> ExprId {
-    match pool.get(id) {
+    let node = pool.get_shared(id);
+    match node.as_deref() {
         None => id,
         Some(ExprData::Symbol(s)) => {
-            if s == x {
+            if *s == x {
                 value
             } else {
                 id
@@ -227,8 +232,8 @@ pub fn substitute(pool: &ExprPool, id: ExprId, x: SymbolId, value: ExprId) -> Ex
             pool.mul_n(&new_items)
         }
         Some(ExprData::Pow { base, exp }) => {
-            let b = substitute(pool, base, x, value);
-            let e = substitute(pool, exp, x, value);
+            let b = substitute(pool, *base, x, value);
+            let e = substitute(pool, *exp, x, value);
             pool.pow2(b, e)
         }
         Some(ExprData::Apply { f, args }) => {
@@ -236,7 +241,7 @@ pub fn substitute(pool: &ExprPool, id: ExprId, x: SymbolId, value: ExprId) -> Ex
                 .iter()
                 .map(|&a| substitute(pool, a, x, value))
                 .collect();
-            pool.apply(f, &new_args)
+            pool.apply(*f, &new_args)
         }
         _ => id,
     }
@@ -244,16 +249,18 @@ pub fn substitute(pool: &ExprPool, id: ExprId, x: SymbolId, value: ExprId) -> Ex
 
 /// Whether `expr` mentions symbol `x` anywhere in its sub-DAG.
 fn contains_symbol(pool: &ExprPool, id: ExprId, x: SymbolId) -> bool {
-    match pool.get(id) {
-        None => false,
-        Some(ExprData::Symbol(s)) => s == x,
-        Some(ExprData::Add(items)) | Some(ExprData::Mul(items)) => {
+    let Some(node) = pool.get_shared(id) else {
+        return false;
+    };
+    match node.as_ref() {
+        ExprData::Symbol(s) => *s == x,
+        ExprData::Add(items) | ExprData::Mul(items) => {
             items.iter().any(|&it| contains_symbol(pool, it, x))
         }
-        Some(ExprData::Pow { base, exp }) => {
-            contains_symbol(pool, base, x) || contains_symbol(pool, exp, x)
+        ExprData::Pow { base, exp } => {
+            contains_symbol(pool, *base, x) || contains_symbol(pool, *exp, x)
         }
-        Some(ExprData::Apply { args, .. }) => args.iter().any(|&a| contains_symbol(pool, a, x)),
+        ExprData::Apply { args, .. } => args.iter().any(|&a| contains_symbol(pool, a, x)),
         _ => false,
     }
 }
@@ -300,10 +307,13 @@ fn function_derivative(
 /// Decompose `f/g` (stored canonically as `Mul(f, Pow(g, -1))`, spec §8.4) into `(f, g)`; otherwise `(expr, 1)`.
 fn split_ratio(pool: &ExprPool, expr: ExprId) -> (ExprId, ExprId) {
     let one = pool.integer(1);
-    if let Some(ExprData::Mul(items)) = pool.get(expr) {
+    if let Some(node) = pool.get_shared(expr)
+        && let ExprData::Mul(items) = node.as_ref()
+    {
         for (i, &it) in items.iter().enumerate() {
-            if let Some(ExprData::Pow { base, exp }) = pool.get(it)
-                && exp == pool.integer(-1)
+            if let Some(item) = pool.get_shared(it)
+                && let ExprData::Pow { base, exp } = item.as_ref()
+                && *exp == pool.integer(-1)
             {
                 let mut num_items: Vec<ExprId> = items
                     .iter()
@@ -316,7 +326,7 @@ fn split_ratio(pool: &ExprPool, expr: ExprId) -> (ExprId, ExprId) {
                 } else {
                     pool.mul_n(&num_items)
                 };
-                return (num, base);
+                return (num, *base);
             }
         }
     }

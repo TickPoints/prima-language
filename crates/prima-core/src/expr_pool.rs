@@ -2,9 +2,9 @@ use dashmap::DashMap;
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::One;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-use std::sync::{Mutex, OnceLock, RwLock};
+use rustc_hash::FxHasher;
+use std::hash::{BuildHasherDefault, Hash, Hasher};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use crate::number::{Number, Real};
 use crate::symbol::SymbolId;
@@ -50,16 +50,18 @@ pub enum ExprData {
 /// by an `ExprData` equality comparison against the store. This keeps the hash-consing invariant
 /// (equal content ⇒ equal `ExprId`) even under hash collisions — `DefaultHasher` is not
 /// cryptographic and is keyed identically in every process, so collisions are constructible.
+type BucketMap = DashMap<u64, Vec<(ExprId, Arc<ExprData>)>, BuildHasherDefault<FxHasher>>;
+
 pub struct ExprPool {
-    global: DashMap<u64, Vec<ExprId>>,
-    store: RwLock<Vec<ExprData>>,
+    global: BucketMap,
+    store: RwLock<Vec<Arc<ExprData>>>,
     alloc: Mutex<()>,
 }
 
 impl ExprPool {
     pub fn new() -> ExprPool {
         ExprPool {
-            global: DashMap::new(),
+            global: DashMap::with_hasher(BuildHasherDefault::default()),
             store: RwLock::new(Vec::new()),
             alloc: Mutex::new(()),
         }
@@ -72,7 +74,7 @@ impl ExprPool {
     }
 
     fn hash_data(data: &ExprData) -> u64 {
-        let mut h = DefaultHasher::new();
+        let mut h = FxHasher::default();
         data.hash(&mut h);
         h.finish()
     }
@@ -96,9 +98,10 @@ impl ExprPool {
         // `alloc` mutex serializes this section against other interns.
         let mut store = self.store.write().unwrap();
         let id = ExprId(store.len() as u32);
-        store.push(data);
+        let node = Arc::new(data);
+        store.push(Arc::clone(&node));
         drop(store);
-        self.global.entry(key).or_default().push(id);
+        self.global.entry(key).or_default().push((id, node));
         id
     }
 
@@ -106,25 +109,25 @@ impl ExprPool {
     /// every expression interned under this content hash, so an equality-confirmed hit is *the*
     /// canonical `ExprId` for `data` (spec §8.1).
     fn find(&self, key: u64, data: &ExprData) -> Option<ExprId> {
-        self.global
-            .get(&key)?
+        let bucket = self.global.get(&key)?;
+        bucket
             .iter()
-            .copied()
-            .find(|&id| self.eq_entry(id, data))
+            .find(|(_, d)| d.as_ref() == data)
+            .map(|(id, _)| *id)
     }
 
-    /// Whether the store entry at `id` equals `data` (structural equality; child `ExprId`s are
-    /// themselves content-canonical by induction, so `ExprData` equality is content equality).
-    fn eq_entry(&self, id: ExprId, data: &ExprData) -> bool {
+    /// Shared handle to a stored node: cloning the `Arc` never copies the payload (child slices or
+    /// big integers), unlike [`Self::get`] which materializes an owned [`ExprData`].
+    pub fn get_shared(&self, id: ExprId) -> Option<Arc<ExprData>> {
+        self.store.read().unwrap().get(id.0 as usize).cloned()
+    }
+
+    pub fn get(&self, id: ExprId) -> Option<ExprData> {
         self.store
             .read()
             .unwrap()
             .get(id.0 as usize)
-            .is_some_and(|d| d == data)
-    }
-
-    pub fn get(&self, id: ExprId) -> Option<ExprData> {
-        self.store.read().unwrap().get(id.0 as usize).cloned()
+            .map(|d| (**d).clone())
     }
 
     pub fn symbol(&self, id: SymbolId) -> ExprId {
@@ -180,21 +183,26 @@ impl ExprPool {
             .expect("complex numbers cannot be interned as expression nodes")
     }
 
-    pub fn const_number(&self, id: ExprId) -> Option<Number> {
-        match self.get(id)? {
-            ExprData::Integer(i) => Some(Number::Integer(i)),
-            ExprData::Rational(r) => Some(Number::Rational(r)),
-            ExprData::Real(r) => Some(Number::Real(r)),
-            _ => None,
-        }
-    }
-
     fn node_rank(&self, id: ExprId) -> u8 {
-        match self.get(id) {
+        match self.get_shared(id).as_deref() {
             Some(ExprData::Integer(_) | ExprData::Rational(_) | ExprData::Real(_)) => 0,
             Some(ExprData::Symbol(_)) => 1,
             _ => 2,
         }
+    }
+
+    fn number_from_node(node: &ExprData) -> Option<Number> {
+        match node {
+            ExprData::Integer(i) => Some(Number::Integer(i.clone())),
+            ExprData::Rational(r) => Some(Number::Rational(r.clone())),
+            ExprData::Real(r) => Some(Number::Real(*r)),
+            _ => None,
+        }
+    }
+
+    pub fn const_number(&self, id: ExprId) -> Option<Number> {
+        self.get_shared(id)
+            .and_then(|node| Self::number_from_node(node.as_ref()))
     }
 
     pub fn is_const_zero(&self, id: ExprId) -> bool {
@@ -233,53 +241,59 @@ impl ExprPool {
     /// Level 0/1 addition simplification (spec §8.3): `Add` flattening, constant merging, `x+0→x`;
     /// the result is sorted in canonical order (numbers/constants → symbols → composite nodes, spec §8.4).
     pub fn add_n(&self, items: &[ExprId]) -> ExprId {
-        let mut flat = Vec::new();
+        let mut flat = Vec::with_capacity(items.len());
         for &it in items {
-            if let Some(ExprData::Add(inner)) = self.get(it) {
-                flat.extend_from_slice(&inner);
-            } else {
-                flat.push(it);
+            match self.get_shared(it).as_deref() {
+                Some(ExprData::Add(inner)) => flat.extend_from_slice(inner),
+                _ => flat.push(it),
             }
         }
         let mut const_sum: Option<Number> = None;
-        let mut rest = Vec::new();
+        let mut keyed: Vec<(u8, ExprId)> = Vec::with_capacity(flat.len());
         for &it in &flat {
-            if let Some(n) = self.const_number(it) {
+            let node = self.get_shared(it);
+            if let Some(n) = node.as_deref().and_then(Self::number_from_node) {
                 const_sum = Some(match const_sum {
                     Some(acc) => acc + n,
                     None => n,
                 });
             } else {
-                rest.push(it);
+                let rank = match node.as_deref() {
+                    Some(ExprData::Symbol(_)) => 1,
+                    _ => 2,
+                };
+                keyed.push((rank, it));
             }
         }
         if let Some(n) = const_sum.filter(|n| !n.is_zero()) {
-            rest.push(self.number(&n));
+            let id = self.number(&n);
+            keyed.push((0, id));
         }
-        if rest.is_empty() {
+        if keyed.is_empty() {
             return self.integer(0);
         }
-        if rest.len() == 1 {
-            return rest[0];
+        if keyed.len() == 1 {
+            return keyed[0].1;
         }
-        rest.sort_by_key(|&id| (self.node_rank(id), id));
+        keyed.sort_unstable_by_key(|&(rank, id)| (rank, id));
+        let rest: Vec<ExprId> = keyed.into_iter().map(|(_, id)| id).collect();
         self.intern(ExprData::Add(rest.into_boxed_slice()))
     }
 
     /// Level 0/1 multiplication simplification (spec §8.3): `Mul` flattening, constant merging, `0*x→0`, `1*x→x`.
     pub fn mul_n(&self, items: &[ExprId]) -> ExprId {
-        let mut flat = Vec::new();
+        let mut flat = Vec::with_capacity(items.len());
         for &it in items {
-            if let Some(ExprData::Mul(inner)) = self.get(it) {
-                flat.extend_from_slice(&inner);
-            } else {
-                flat.push(it);
+            match self.get_shared(it).as_deref() {
+                Some(ExprData::Mul(inner)) => flat.extend_from_slice(inner),
+                _ => flat.push(it),
             }
         }
         let mut const_prod: Option<Number> = None;
-        let mut rest = Vec::new();
+        let mut keyed: Vec<(u8, ExprId)> = Vec::with_capacity(flat.len());
         for &it in &flat {
-            if let Some(n) = self.const_number(it) {
+            let node = self.get_shared(it);
+            if let Some(n) = node.as_deref().and_then(Self::number_from_node) {
                 if n.is_zero() {
                     return self.integer(0);
                 }
@@ -288,19 +302,25 @@ impl ExprPool {
                     None => n,
                 });
             } else {
-                rest.push(it);
+                let rank = match node.as_deref() {
+                    Some(ExprData::Symbol(_)) => 1,
+                    _ => 2,
+                };
+                keyed.push((rank, it));
             }
         }
         if let Some(n) = const_prod.filter(|n| !n.is_one()) {
-            rest.push(self.number(&n));
+            let id = self.number(&n);
+            keyed.push((0, id));
         }
-        if rest.is_empty() {
+        if keyed.is_empty() {
             return self.integer(1);
         }
-        if rest.len() == 1 {
-            return rest[0];
+        if keyed.len() == 1 {
+            return keyed[0].1;
         }
-        rest.sort_by_key(|&id| (self.node_rank(id), id));
+        keyed.sort_unstable_by_key(|&(rank, id)| (rank, id));
+        let rest: Vec<ExprId> = keyed.into_iter().map(|(_, id)| id).collect();
         self.intern(ExprData::Mul(rest.into_boxed_slice()))
     }
 
@@ -364,7 +384,11 @@ mod tests {
         assert_ne!(a, b);
         // Force both candidates into the bucket of `a`'s content hash.
         let key_a = ExprPool::hash_data(&int_data(7));
-        pool.global.insert(key_a, vec![a, b]);
+        let bucket = vec![
+            (a, pool.get_shared(a).unwrap()),
+            (b, pool.get_shared(b).unwrap()),
+        ];
+        pool.global.insert(key_a, bucket);
         assert_eq!(pool.intern(int_data(7)), a);
         assert_eq!(pool.intern(int_data(9)), b);
     }
@@ -378,13 +402,24 @@ mod tests {
         let target = ExprData::Integer(Box::new(BigInt::from(42)));
         // Plant the decoy under the target content's hash: the naive "hash only" intern would
         // return the decoy here.
-        pool.global
-            .insert(ExprPool::hash_data(&target), vec![decoy]);
+        let bucket = vec![(decoy, pool.get_shared(decoy).unwrap())];
+        pool.global.insert(ExprPool::hash_data(&target), bucket);
         let id = pool.intern(target.clone());
         assert_ne!(id, decoy);
         assert_eq!(pool.get(id), Some(target));
         // Both candidates now share the bucket; interning the decoy's content still works.
         assert_eq!(pool.intern(ExprData::Symbol(SymbolId(0))), decoy);
+    }
+
+    /// Shared node handles point at the same interned payload (no per-lookup allocation).
+    #[test]
+    fn get_shared_returns_same_allocation() {
+        let pool = ExprPool::new();
+        let id = pool.integer(5);
+        let a = pool.get_shared(id).expect("interned");
+        let b = pool.get_shared(id).expect("interned");
+        assert!(Arc::ptr_eq(&a, &b));
+        assert!(matches!(a.as_ref(), ExprData::Integer(i) if **i == BigInt::from(5)));
     }
 
     /// The hash-consing invariant on the real path: repeated interning of equal content yields
