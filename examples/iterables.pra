@@ -1,0 +1,25 @@
+let mut sum = 0;
+for x in [1, 2, 3, 4] {
+    sum += x;
+}
+println(sum);
+let mut pairs = 0;
+for (k, v) in zip(["a", "b"], [10, 20]) {
+    pairs += v;
+}
+println(pairs);
+let mut keys = [];
+for k in { "b": 2, "a": 1 } {
+    keys.push(k);
+}
+println(keys);
+let mut chars = 0;
+for c in "abc" {
+    chars += 1;
+}
+println(chars);
+let mut out = [0, 0, 0];
+parfor i in [1, 2, 3] {
+    out[i - 1] = i * 10;
+}
+println(out);

@@ -387,16 +387,18 @@ fn scan_stmt(stmt: &Stmt, out: &mut std::collections::HashSet<String>) -> bool {
             crate::eval::collect_read_names(e, out);
             false
         }
-        Stmt::For {
-            range, step, body, ..
-        }
-        | Stmt::ParFor {
-            range, step, body, ..
-        } => {
-            crate::eval::collect_read_names(&range.0, out);
-            crate::eval::collect_read_names(&range.1, out);
-            if let Some(step) = step {
-                crate::eval::collect_read_names(step, out);
+        Stmt::For { iter, body, .. } | Stmt::ParFor { iter, body, .. } => {
+            match iter {
+                prima_syntax::ast::ForIter::Range { start, end, step } => {
+                    crate::eval::collect_read_names(start, out);
+                    crate::eval::collect_read_names(end, out);
+                    if let Some(step) = step {
+                        crate::eval::collect_read_names(step, out);
+                    }
+                }
+                prima_syntax::ast::ForIter::Iterable(e) => {
+                    crate::eval::collect_read_names(e, out);
+                }
             }
             scan_block(body, out)
         }

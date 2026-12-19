@@ -231,16 +231,18 @@ pub(crate) fn collect_stmt_errors(
             collect_expr_errors(src, cond, errors, ctx, sigs);
             collect_block_errors(src, body, errors, ctx, sigs);
         }
-        Stmt::For {
-            range, step, body, ..
-        }
-        | Stmt::ParFor {
-            range, step, body, ..
-        } => {
-            collect_expr_errors(src, &range.0, errors, ctx, sigs);
-            collect_expr_errors(src, &range.1, errors, ctx, sigs);
-            if let Some(s) = step {
-                collect_expr_errors(src, s, errors, ctx, sigs);
+        Stmt::For { iter, body, .. } | Stmt::ParFor { iter, body, .. } => {
+            match iter {
+                prima_syntax::ast::ForIter::Range { start, end, step } => {
+                    collect_expr_errors(src, start, errors, ctx, sigs);
+                    collect_expr_errors(src, end, errors, ctx, sigs);
+                    if let Some(s) = step {
+                        collect_expr_errors(src, s, errors, ctx, sigs);
+                    }
+                }
+                prima_syntax::ast::ForIter::Iterable(e) => {
+                    collect_expr_errors(src, e, errors, ctx, sigs);
+                }
             }
             collect_block_errors(src, body, errors, ctx, sigs);
         }

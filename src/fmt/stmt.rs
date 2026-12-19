@@ -5,7 +5,7 @@
 //! at `crate::fmt`.
 
 use prima_syntax::ast::{
-    Annotation, AssignOp, Block, ClassMember, ClassMemberKind, ImplOp, Stmt, Visibility,
+    Annotation, AssignOp, Block, ClassMember, ClassMemberKind, ForIter, ImplOp, Stmt, Visibility,
 };
 
 use super::config::format_config_entry;
@@ -192,36 +192,22 @@ pub(crate) fn format_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
         }
         Stmt::Expr(e) => format_expr(e, 0, out),
         Stmt::For {
-            var,
-            range,
-            step,
-            body,
-            ..
+            pat, iter, body, ..
         } => {
             out.push_str("for ");
-            out.push_str(&var.value);
+            format_pattern(pat, out);
             out.push_str(" in ");
-            format_expr(&range.0, 0, out);
-            out.push_str("..");
-            format_expr(&range.1, 0, out);
-            format_step(step, out);
+            format_for_iter(iter, out);
             out.push(' ');
             format_block(body, indent, out);
         }
         Stmt::ParFor {
-            var,
-            range,
-            step,
-            body,
-            ..
+            pat, iter, body, ..
         } => {
             out.push_str("parfor ");
-            out.push_str(&var.value);
+            format_pattern(pat, out);
             out.push_str(" in ");
-            format_expr(&range.0, 0, out);
-            out.push_str("..");
-            format_expr(&range.1, 0, out);
-            format_step(step, out);
+            format_for_iter(iter, out);
             out.push(' ');
             format_block(body, indent, out);
         }
@@ -345,6 +331,18 @@ fn assign_op_name(op: AssignOp) -> &'static str {
         AssignOp::Assign => "=",
         AssignOp::AddAssign => "+=",
         AssignOp::SubAssign => "-=",
+    }
+}
+
+fn format_for_iter(iter: &ForIter, out: &mut String) {
+    match iter {
+        ForIter::Range { start, end, step } => {
+            format_expr(start, 0, out);
+            out.push_str("..");
+            format_expr(end, 0, out);
+            format_step(step, out);
+        }
+        ForIter::Iterable(e) => format_expr(e, 0, out),
     }
 }
 

@@ -176,36 +176,25 @@ fn check_stmt(
             check_expr(src, value, ctx, errors, known);
         }
         Stmt::For {
-            var,
-            range,
-            step,
-            body,
-            ..
-        } => {
-            check_expr(src, &range.0, ctx, errors, known);
-            check_expr(src, &range.1, ctx, errors, known);
-            if let Some(s) = step {
-                check_expr(src, s, ctx, errors, known);
-            }
-            ctx.push_scope();
-            ctx.bind(&var.value, var.span);
-            check_block(src, &body.stmts, ctx, errors, known);
-            ctx.pop_scope();
+            pat, iter, body, ..
         }
-        Stmt::ParFor {
-            var,
-            range,
-            step,
-            body,
-            ..
+        | Stmt::ParFor {
+            pat, iter, body, ..
         } => {
-            check_expr(src, &range.0, ctx, errors, known);
-            check_expr(src, &range.1, ctx, errors, known);
-            if let Some(s) = step {
-                check_expr(src, s, ctx, errors, known);
+            match iter {
+                prima_syntax::ast::ForIter::Range { start, end, step } => {
+                    check_expr(src, start, ctx, errors, known);
+                    check_expr(src, end, ctx, errors, known);
+                    if let Some(s) = step {
+                        check_expr(src, s, ctx, errors, known);
+                    }
+                }
+                prima_syntax::ast::ForIter::Iterable(e) => {
+                    check_expr(src, e, ctx, errors, known);
+                }
             }
             ctx.push_scope();
-            ctx.bind(&var.value, var.span);
+            bind_pattern(pat, ctx);
             check_block(src, &body.stmts, ctx, errors, known);
             ctx.pop_scope();
         }

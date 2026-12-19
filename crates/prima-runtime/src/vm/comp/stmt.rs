@@ -139,12 +139,20 @@ impl Compiler {
             } => self.compile_if(chunk, scope, cond, then, elifs, else_.as_ref()),
             Stmt::While { cond, body, .. } => self.compile_while(chunk, scope, cond, body),
             Stmt::For {
-                var,
-                range,
-                step,
+                pat,
+                iter,
                 body,
-                ..
-            } => self.compile_for(chunk, scope, var, &range.0, &range.1, step.as_ref(), body),
+                span,
+            } => {
+                // The VM fast path only lowers range loops bound to a simple variable; iterable
+                // sources and destructuring bindings fall back to the authoritative AST.
+                let (Pattern::Binding(var), prima_syntax::ast::ForIter::Range { start, end, step }) =
+                    (pat, iter)
+                else {
+                    return Err("VM compiler: iterable or destructuring loop unsupported".into());
+                };
+                self.compile_for(chunk, scope, var, start, end, step.as_ref(), body, *span)
+            }
             _ => Err("VM compiler: statement not supported".into()),
         }
     }
@@ -532,6 +540,7 @@ impl Compiler {
         hi: &Expr,
         step: Option<&Expr>,
         body: &Block,
+        stmt_span: prima_syntax::Span,
     ) -> Result<(), String> {
         // Fill idiom: `for _ in lo..hi { local.push(<literal>) }` lowers to one bulk extend. Safe
         // because the body is a single constant push, so the bound cannot change and the loop

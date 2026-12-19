@@ -54,12 +54,17 @@ impl Lowerer {
             } => self.lower_if(cond, then, elifs, else_.as_ref()),
             Stmt::While { cond, body, .. } => self.lower_while(cond, body),
             Stmt::For {
-                var,
-                range,
-                step,
-                body,
-                ..
-            } => self.lower_for(var, &range.0, &range.1, step.as_ref(), body),
+                pat, iter, body, ..
+            } => {
+                let (
+                    prima_syntax::ast::Pattern::Binding(var),
+                    prima_syntax::ast::ForIter::Range { start, end, step },
+                ) = (pat, iter)
+                else {
+                    return None;
+                };
+                self.lower_for(var, start, end, step.as_ref(), body)
+            }
             _ => None,
         }
     }

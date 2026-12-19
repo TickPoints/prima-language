@@ -13,8 +13,8 @@ use prima_core::{
 };
 use prima_syntax::ast::{
     Annotation, AssignOp, BinOp, Block, ClassMemberKind, CompKind, ComprehensionClause, DocComment,
-    Expr, ExprKind, FStringPart, FieldValue, ImplOp, IndexItem, Literal, MatchArm, Param, Pattern,
-    Spanned, Stmt, UnOp, Visibility,
+    Expr, ExprKind, FStringPart, FieldValue, ForIter, ImplOp, IndexItem, Literal, MatchArm, Param,
+    Pattern, Spanned, Stmt, UnOp, Visibility,
 };
 use prima_syntax::{Span, SyntaxWarning};
 use rayon::prelude::*;

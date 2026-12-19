@@ -609,17 +609,19 @@ Program {
                 },
                 docs: None,
             },
-        ),
+        },
         For {
-            var: Spanned {
-                value: "i",
-                span: Span {
-                    start: 370,
-                    end: 371,
+            pat: Binding(
+                Spanned {
+                    value: "i",
+                    span: Span {
+                        start: 370,
+                        end: 371,
+                    },
                 },
-            },
-            range: (
-                Expr {
+            ),
+            iter: Range {
+                start: Expr {
                     kind: Literal(
                         Integer(
                             "0",
@@ -630,7 +632,7 @@ Program {
                         end: 376,
                     },
                 },
-                Expr {
+                end: Expr {
                     kind: Literal(
                         Integer(
                             "10",
@@ -641,20 +643,20 @@ Program {
                         end: 380,
                     },
                 },
-            ),
-            step: Some(
-                Expr {
-                    kind: Literal(
-                        Integer(
-                            "2",
+                step: Some(
+                    Expr {
+                        kind: Literal(
+                            Integer(
+                                "2",
+                            ),
                         ),
-                    ),
-                    span: Span {
-                        start: 386,
-                        end: 387,
+                        span: Span {
+                            start: 386,
+                            end: 387,
+                        },
                     },
-                },
-            ),
+                ),
+            },
             body: Block {
                 stmts: [
                     Assign {
@@ -710,15 +712,17 @@ Program {
             },
         },
         ParFor {
-            var: Spanned {
-                value: "j",
-                span: Span {
-                    start: 415,
-                    end: 416,
+            pat: Binding(
+                Spanned {
+                    value: "j",
+                    span: Span {
+                        start: 415,
+                        end: 416,
+                    },
                 },
-            },
-            range: (
-                Expr {
+            ),
+            iter: Range {
+                start: Expr {
                     kind: Literal(
                         Integer(
                             "0",
@@ -729,7 +733,7 @@ Program {
                         end: 421,
                     },
                 },
-                Expr {
+                end: Expr {
                     kind: Literal(
                         Integer(
                             "10",
@@ -740,8 +744,8 @@ Program {
                         end: 425,
                     },
                 },
-            ),
-            step: None,
+                step: None,
+            },
             body: Block {
                 stmts: [
                     Assign {
