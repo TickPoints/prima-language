@@ -974,6 +974,12 @@ All remaining design (three-world architecture, Number tower, ExprPool, the thre
 - Whole-workspace `cargo test` / `cargo clippy` green; VM/AST parity, array value semantics
   (CoW), overflow errors, and depth-limit regressions stay in place.
 
+### 8.4 Semantics and visibility closure
+- **Unified iteration protocol (SEM-01)**: `Stmt::For`/`ParFor` carry `pat: Pattern + iter: ForIter::{Range, Iterable}`; `for`/`parfor` accept Array/Tuple/Dict keys/Set/String characters and destructuring bindings; VM/JIT lower only range loops with a simple binding and fall back to the AST otherwise; the closed-form sum still applies only to range + simple binding.
+- **Visibility model**: `Stmt::Pub { vis, inner }` preserves `pub(mod)`; module exports include only `pub`; `module_decls` records declaration visibility per module; class members/fields/associated functions/struct literals/pattern destructuring share `E0032` checks; `prima check` statically checks class member visibility and `E0062` (`self`/`Self` outside a class); function/method calls restore the defining module context for `pub(mod)` decisions.
+- **Execution-path closure**: automatic MFn JIT is limited to pure arithmetic/integer-power bodies (symbolic `sin`/`exp` results never collapse); fused F64 comparisons fall back to general comparison on `NaN` (`R0009`); VM range loops validate and normalize dynamic integer bounds (`NormalizeLoopBounds`); instructions carry full source spans attached at VM operation boundaries; closed-form sums require exact accumulators; `did you mean` ranking is deterministic.
+
+
 ---
 
 *Implementation Plan Prima v2.3 · companion to SPECIFICATIONS-zh_CN.md v2.3 · the sole basis for implementation work*

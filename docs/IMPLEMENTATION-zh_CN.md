@@ -964,6 +964,11 @@ cargo run -- run examples/render.pra
 - 6 个基准内核全部 Python × ≤ 1.0（本轮 0.3–0.9；`cargo bench --bench bench_suite` 重生成 `benches/RESULTS.md`）。
 - 全 workspace `cargo test` / `cargo clippy` 绿；VM/AST parity、数组值语义（CoW）、溢出报错、深度上限回归保持。
 
+### 8.4 语义与可见性收口
+- **统一迭代协议（SEM-01）**：`Stmt::For`/`ParFor` 改为 `pat: Pattern + iter: ForIter::{Range, Iterable}`；`for`/`parfor` 支持 Array/Tuple/Dict 键/Set/String 字符与解构绑定；VM/JIT 仅下降「范围 + 简单绑定」，其余回退 AST；闭式求和仍只作用于范围 + 简单绑定。
+- **可见性模型**：`Stmt::Pub { vis, inner }` 保留 `pub(mod)`；模块导出仅 `pub`；`module_decls` 记录模块声明可见性；类成员/字段/关联函数/结构字面量/模式解构统一检查并报 `E0032`；`prima check` 静态检查类成员可见性与 `E0062`（`self`/`Self` 类外）；函数/方法调用期间恢复定义模块上下文以正确判定 `pub(mod)`。
+- **执行路径差异收口**：自动 MFn JIT 仅对纯算术/整数幂体生效（避免把符号 `sin`/`exp` 结果坍缩为 F64）；融合 F64 比较遇 `NaN` 回退通用比较（`R0009`）；VM 范围循环入口校验并规范化动态整数边界（`NormalizeLoopBounds`）；指令携带完整源 span 并在 VM 操作边界附加；闭式求和仅用于精确累加器；`did you mean` 确定性排序。
+
 ---
 
 *实现方案 Prima v2.3 · 与 SPECIFICATIONS-zh_CN.md v2.3 配套 · 实现工作的唯一依据*
