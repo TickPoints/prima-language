@@ -68,6 +68,7 @@ pub fn compile_program(ast: &Program) -> Result<VmProgram, String> {
         root.emit(Op::Const(n), 0);
     }
     root.lines.push(0);
+    root.span_ends.push(0);
     Ok(VmProgram {
         root: Rc::new(root),
         functions: comp.functions.into_iter().map(Rc::new).collect(),
@@ -387,16 +388,18 @@ fn scan_stmt(stmt: &Stmt, out: &mut std::collections::HashSet<String>) -> bool {
             crate::eval::collect_read_names(e, out);
             false
         }
-        Stmt::For {
-            range, step, body, ..
-        }
-        | Stmt::ParFor {
-            range, step, body, ..
-        } => {
-            crate::eval::collect_read_names(&range.0, out);
-            crate::eval::collect_read_names(&range.1, out);
-            if let Some(step) = step {
-                crate::eval::collect_read_names(step, out);
+        Stmt::For { iter, body, .. } | Stmt::ParFor { iter, body, .. } => {
+            match iter {
+                prima_syntax::ast::ForIter::Range { start, end, step } => {
+                    crate::eval::collect_read_names(start, out);
+                    crate::eval::collect_read_names(end, out);
+                    if let Some(step) = step {
+                        crate::eval::collect_read_names(step, out);
+                    }
+                }
+                prima_syntax::ast::ForIter::Iterable(e) => {
+                    crate::eval::collect_read_names(e, out);
+                }
             }
             scan_block(body, out)
         }
@@ -452,7 +455,7 @@ fn scan_stmt(stmt: &Stmt, out: &mut std::collections::HashSet<String>) -> bool {
             false
         }
         Stmt::WithConfig { body, .. } => scan_block(body, out),
-        Stmt::Pub(inner) => scan_stmt(inner, out),
+        Stmt::Pub { inner, .. } => scan_stmt(inner, out),
     }
 }
 
@@ -465,7 +468,7 @@ mod tests {
         let prog = prima_syntax::parse(src).expect("parse");
         for stmt in &prog.stmts {
             let inner = match stmt {
-                Stmt::Pub(i) => i.as_ref(),
+                Stmt::Pub { inner: i, .. } => i.as_ref(),
                 other => other,
             };
             if let Stmt::FnDef { params, body, .. } = inner {

@@ -7,7 +7,7 @@ fn first_fn(src: &str) -> Option<(Vec<Param>, Block)> {
     let prog = prima_syntax::parse(src).ok()?;
     for stmt in &prog.stmts {
         let inner = match stmt {
-            Stmt::Pub(i) => i.as_ref(),
+            Stmt::Pub { inner: i, .. } => i.as_ref(),
             other => other,
         };
         if let Stmt::FnDef { params, body, .. } = inner {

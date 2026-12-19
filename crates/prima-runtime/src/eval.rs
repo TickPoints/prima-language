@@ -13,8 +13,8 @@ use prima_core::{
 };
 use prima_syntax::ast::{
     Annotation, AssignOp, BinOp, Block, ClassMemberKind, CompKind, ComprehensionClause, DocComment,
-    Expr, ExprKind, FStringPart, FieldValue, ImplOp, IndexItem, Literal, MatchArm, Param, Pattern,
-    Spanned, Stmt, UnOp, Visibility,
+    Expr, ExprKind, FStringPart, FieldValue, ForIter, ImplOp, IndexItem, Literal, MatchArm, Param,
+    Pattern, Spanned, Stmt, UnOp, Visibility,
 };
 use prima_syntax::{Span, SyntaxWarning};
 use rayon::prelude::*;
@@ -183,6 +183,12 @@ pub struct Evaluator {
     pub(crate) config: Vec<Config>,
     /// Evaluated module public items (indexed by module path), available for `import` binding (spec §15).
     pub(crate) module_items: HashMap<String, HashMap<String, NamespaceItem>>,
+    /// Declared top-level items per module with their visibility (spec §15.2), so accessing a
+    /// private/`pub(mod)` item is reported as `E0032` instead of "unknown item".
+    pub(crate) module_decls: HashMap<String, HashMap<String, Visibility>>,
+    /// Stack of classes whose methods/associated functions are executing, for private member access
+    /// (spec §15.2); includes associated functions (constructors) where `self_stack` is empty.
+    pub(crate) class_ctx_stack: Vec<String>,
     /// Collected warnings (spec §16.5): only the operator-overload `W0005` is emitted by the evaluator.
     pub(crate) warnings: Vec<SyntaxWarning>,
     /// Class registry (spec §4.7): class name → definition, shared across the evaluation run.
@@ -492,7 +498,7 @@ g.greet(1)";
         let mut ev = Evaluator::new();
         let v = ev
             .eval_value(
-                "class Vec2 { x: F64, y: F64 }\nimpl ops::Add for Vec2 {\n    fn add(self, rhs) -> Vec2 { Vec2 { x: self.x + rhs.x, y: self.y + rhs.y } }\n}\nlet a = Vec2 { x: 1, y: 2 };\nlet b = Vec2 { x: 3, y: 4 };\na + b",
+                "class Vec2 { pub x: F64, pub y: F64 }\nimpl ops::Add for Vec2 {\n    fn add(self, rhs) -> Vec2 { Vec2 { x: self.x + rhs.x, y: self.y + rhs.y } }\n}\nlet a = Vec2 { x: 1, y: 2 };\nlet b = Vec2 { x: 3, y: 4 };\na + b",
             )
             .expect("eval failed");
         assert_eq!(ev.format_value(&v), "class Vec2");

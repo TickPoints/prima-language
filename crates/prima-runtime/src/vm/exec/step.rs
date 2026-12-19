@@ -15,6 +15,14 @@ impl Evaluator {
     /// Execute one `Op`, delegating value semantics to the evaluator. `Op::Jump*` operate on the
     /// program counter; `Op::CallName`/`Op::Method`/`Op::Return*` manage frames.
     pub(super) fn step_vm(&mut self, vm: &mut Vm, op: Op, env: &EnvRef) -> Result<(), VmError> {
+        let span = vm.current_span();
+        self.step_vm_inner(vm, op, env).map_err(|e| match e {
+            VmError::Runtime(err) => VmError::Runtime(crate::error::attach_span(err, span)),
+            other => other,
+        })
+    }
+
+    fn step_vm_inner(&mut self, vm: &mut Vm, op: Op, env: &EnvRef) -> Result<(), VmError> {
         match op {
             Op::Const(k) => {
                 let c = vm.active_chunk().constants.get(k as usize).cloned();
@@ -526,6 +534,38 @@ impl Evaluator {
                     }
                 } else {
                     vm.stack.push(rhs);
+                }
+                Ok(())
+            }
+            Op::NormalizeLoopBounds { lo, hi } => {
+                let span = vm.current_span();
+                let frame = vm.frames.last_mut().expect("unreachable");
+                for slot in [lo, hi] {
+                    let v = frame
+                        .slots
+                        .get(slot as usize)
+                        .cloned()
+                        .unwrap_or(Value::Nil);
+                    let i = match v {
+                        Value::Number(n) => n.as_i64().ok_or_else(|| {
+                            crate::error::attach_span(
+                                RuntimeError::Type(format!("loop range must be integers, got {n}")),
+                                span,
+                            )
+                        })?,
+                        other => {
+                            return Err(crate::error::attach_span(
+                                RuntimeError::Type(format!(
+                                    "loop range must be integers, got {other:?}"
+                                )),
+                                span,
+                            )
+                            .into());
+                        }
+                    };
+                    if let Some(slot_ref) = frame.slots.get_mut(slot as usize) {
+                        *slot_ref = Value::Number(Number::from(i));
+                    }
                 }
                 Ok(())
             }

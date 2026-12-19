@@ -87,6 +87,12 @@ impl Evaluator {
                             "class `{item}` cannot be used as a value"
                         )),
                         None => {
+                            if self.private_decl_visibility(env, &ns, item).is_some() {
+                                return Err(RuntimeError::CompileDiagnostic {
+                                    code: "E0032",
+                                    message: format!("`{item}` is private in module `{ns}`"),
+                                });
+                            }
                             crate::error::type_err(format!("unknown module item `{ns}::{item}`"))
                         }
                     }

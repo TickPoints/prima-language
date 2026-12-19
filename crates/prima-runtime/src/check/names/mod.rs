@@ -19,11 +19,11 @@ mod stmt;
 mod types;
 
 use prima_syntax::SyntaxWarning;
-use prima_syntax::ast::{ImportItem, ImportKind};
+use prima_syntax::ast::{ImportItem, ImportKind, Stmt};
 use prima_syntax::parse;
 
 use super::TypeError;
-use super::imports::ModuleMap;
+use super::imports::{ModuleExports, ModuleMap, class_summary, collect_exports_in};
 
 use scope::{NameCtx, collect_unused};
 use stmt::check_block;
@@ -39,6 +39,7 @@ pub(crate) fn check_program_names(
 ) {
     let mut ctx = NameCtx::new();
     ctx.modules = modules.clone();
+    populate_classes(program, &mut ctx);
     // `from m import name` / `from m import *` bind names in the current scope (spec §15.3).
     // `prima check` resolves the module separately; here we only need the bound names so the
     // imported identifiers are not reported as `E0040`.
@@ -57,7 +58,7 @@ pub(crate) fn check_program_names(
                     let exports = modules.get(&key).cloned().or_else(|| {
                         let source = crate::stdlib::get_module_source(&key.join("::"))?;
                         let program = parse(source).ok()?;
-                        Some(super::imports::collect_exports(&program))
+                        Some(collect_exports_in(&program, &key.join("::")))
                     });
                     if let Some(exports) = exports {
                         for name in exports.public {
@@ -77,4 +78,67 @@ pub(crate) fn check_program_names(
             message: format!("unused binding: `{name}`"),
         });
     }
+}
+
+/// Populate the visible class summaries: locally declared classes (bare names), classes reachable
+/// through namespace imports (`mod::Class`), and `from`/star-imported public classes (bare names).
+fn populate_classes(program: &prima_syntax::ast::Program, ctx: &mut NameCtx) {
+    for stmt in &program.stmts {
+        let inner = match stmt {
+            Stmt::Pub { inner, .. } => inner.as_ref(),
+            other => other,
+        };
+        if let Stmt::ClassDef { name, members, .. } = inner {
+            ctx.classes.insert(
+                name.value.clone(),
+                class_summary(&ctx.current_module, members),
+            );
+        }
+    }
+    for import in &program.imports {
+        let prefix: Vec<String> = match &import.kind {
+            ImportKind::Namespace {
+                alias: Some(alias), ..
+            } => vec![alias.value.clone()],
+            ImportKind::Namespace { path, .. } | ImportKind::From { path, .. } => {
+                path.iter().map(|s| s.value.clone()).collect()
+            }
+        };
+        let Some(exports) = modules_get(&prefix, ctx) else {
+            continue;
+        };
+        match &import.kind {
+            ImportKind::Namespace { .. } => {
+                for (cname, summary) in &exports.classes {
+                    let key = format!("{}::{cname}", prefix.join("::"));
+                    ctx.classes.insert(key, summary.clone());
+                }
+            }
+            ImportKind::From { items, .. } => {
+                for item in items {
+                    match item {
+                        ImportItem::Star => {
+                            for cname in &exports.public {
+                                if let Some(summary) = exports.classes.get(cname) {
+                                    ctx.classes.insert(cname.clone(), summary.clone());
+                                }
+                            }
+                        }
+                        ImportItem::Name { name, alias } => {
+                            if exports.public.contains(&name.value)
+                                && let Some(summary) = exports.classes.get(&name.value)
+                            {
+                                let bound = alias.as_ref().unwrap_or(name).value.clone();
+                                ctx.classes.insert(bound, summary.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn modules_get(prefix: &[String], ctx: &NameCtx) -> Option<ModuleExports> {
+    ctx.modules.get(prefix).cloned()
 }

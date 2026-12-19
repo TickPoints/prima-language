@@ -175,3 +175,38 @@ fn jit_function_requires_numeric_args() {
     let msg = err.to_string();
     assert!(msg.contains("numeric"), "got: {msg}");
 }
+
+#[test]
+fn auto_jit_does_not_collapse_symbolic_results() {
+    // Automatic hot-path compilation must preserve the interpreter's result kind (spec §19.2):
+    // `sin`/`exp` on `Real` arguments stay symbolic `Expr` values, so the body is not eligible
+    // for automatic compilation even after the call threshold.
+    let mut ev = Evaluator::new();
+    let v = ev
+        .eval_value(
+            "let f(x) = sin(x) + exp(x);\nlet r = 0.0;\nfor i in 0..120 { r = f(to_f64(i)); }\nf(to_f64(1))",
+        )
+        .expect("eval failed");
+    assert!(
+        matches!(v, Value::Expr(_)),
+        "symbolic result expected after warmup, got {v:?}"
+    );
+    assert_eq!(
+        ev.path_stats().mfn_jit_hits,
+        0,
+        "automatic JIT must not serve symbolic-returning bodies"
+    );
+}
+
+#[test]
+fn auto_jit_still_serves_polynomial_bodies() {
+    // A pure arithmetic body stays eligible: the automatic path still compiles and runs natively.
+    let mut ev = Evaluator::new();
+    let v = ev
+        .eval_value(
+            "let f(x) = x^2 + 1;\nlet r = 0.0;\nfor i in 0..120 { r = f(to_f64(i)); }\nf(to_f64(3))",
+        )
+        .expect("eval failed");
+    assert!((as_f64(&v) - 10.0).abs() < 1e-9);
+    assert!(ev.path_stats().mfn_jit_hits > 0);
+}

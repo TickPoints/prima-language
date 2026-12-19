@@ -32,6 +32,8 @@ struct Run {
     error: Option<&'static str>,
     /// Full error rendering, kept for failure messages.
     error_message: Option<String>,
+    /// Source line/column of the error's attached span, when present.
+    error_location: Option<(usize, usize)>,
     /// Everything written through the evaluator sink.
     output: String,
     stats: PathStats,
@@ -59,6 +61,11 @@ fn run(src: &str, policy: &str, mode: Mode) -> Run {
         .filter(|e| !e.is_empty())
         .collect::<Vec<_>>()
         .join(", ");
+    let prefix_lines = if entries.is_empty() {
+        0
+    } else {
+        format!("config {{ {entries} }}\n").matches('\n').count()
+    };
     let program = if entries.is_empty() {
         src.to_string()
     } else {
@@ -69,14 +76,25 @@ fn run(src: &str, policy: &str, mode: Mode) -> Run {
     let sink = Rc::clone(&out);
     let mut ev = Evaluator::with_sink(move |s| sink.borrow_mut().push_str(&s));
     let result = ev.eval_value(&program);
-    let (value, error, error_message) = match result {
-        Ok(v) => (Some(v), None, None),
-        Err(e) => (None, Some(e.code()), Some(e.to_string())),
+    let (value, error, error_message, error_location) = match result {
+        Ok(v) => (Some(v), None, None, None),
+        Err(e) => {
+            let loc = e.location().map(|span| {
+                let offset = usize::try_from(span.start).unwrap_or(0).min(program.len());
+                let before = &program[..offset];
+                let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+                let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+                let col = before[line_start..offset].chars().count() + 1;
+                (line.saturating_sub(prefix_lines).max(1), col)
+            });
+            (None, Some(e.code()), Some(e.to_string()), loc)
+        }
     };
     Run {
         value,
         error,
         error_message,
+        error_location,
         output: out.borrow().clone(),
         stats: ev.path_stats(),
     }
@@ -728,4 +746,92 @@ fn parity_closed_form_requires_a_bound_accumulator() {
     let (ast, _, _) = assert_parity("unbound accumulator", src, "");
     // The AST leaves the free symbol `s`; the important part is that no path creates `3`.
     assert_ne!(ast.value, Some(Value::Number(Number::from(3))));
+}
+
+// ————— unified iteration protocol (spec §11.7/§14) —————
+
+#[test]
+fn parity_iterable_for_and_parfor() {
+    let src = "fn main() -> Integer {\n    let mut s = 0;\n    for x in [1, 2, 3, 4] { s += x; }\n    for (a, b) in zip([1, 2], [10, 20]) { s += a + b; }\n    s\n}\nmain()";
+    let (ast, _, _) = assert_parity("iterable for", src, "");
+    assert_is_integer(ast.value.as_ref(), 43, "iterable for");
+
+    let par = "fn main() -> Integer {\n    let mut out = [0, 0, 0];\n    parfor x in [1, 2, 3] { out[x - 1] = x * 10; }\n    out[0] + out[1] + out[2]\n}\nmain()";
+    let (ast, _, _) = assert_parity("iterable parfor", par, "");
+    assert_is_integer(ast.value.as_ref(), 60, "iterable parfor");
+}
+
+// ————— execution-path edge parities —————
+
+#[test]
+fn parity_nan_fused_while_comparison() {
+    let src = "fn main(z: F64) -> Integer {\n    let mut i = 0;\n    let x = 0.0;\n    while x < z { i += 1; }\n    i\n}\nmain(0.0 / 0.0)";
+    let (ast, vm, default) = assert_parity("nan fused compare", src, "");
+    assert_eq!(ast.error, Some("R0009"));
+    assert_eq!(vm.error_location, ast.error_location);
+    assert_eq!(default.error_location, ast.error_location);
+}
+
+#[test]
+fn parity_dynamic_f64_loop_bounds() {
+    let bad = "fn main(n: F64) -> Integer {\n    let mut s = 0;\n    for i in 0..n { s += 1; }\n    s\n}\nlet d = 3.5;\nmain(d)";
+    let (ast, vm, default) = assert_parity("dynamic f64 bound", bad, "");
+    assert_eq!(ast.error, Some("R0009"));
+    assert_eq!(vm.error_location, ast.error_location);
+    assert_eq!(default.error_location, ast.error_location);
+
+    let ok = "fn main(n: F64) -> Integer {\n    let mut s = 0;\n    for i in 0..n { s += i; }\n    s\n}\nlet d = 3.0;\nmain(d)";
+    let (ast, _, _) = assert_parity("integral f64 bound", ok, "");
+    assert_is_integer(ast.value.as_ref(), 3, "integral f64 bound");
+}
+
+#[test]
+fn parity_error_spans_for_vm_helpers() {
+    let cases = [
+        (
+            "dict missing key",
+            "fn f() -> Integer {\n    let d = {\"a\": 1};\n    d[\"b\"]\n}\nf()",
+            "R0012",
+        ),
+        (
+            "non-integer index",
+            "fn f() -> Integer {\n    let a = [1];\n    a[1.5]\n}\nf()",
+            "R0009",
+        ),
+        (
+            "to_i32 overflow",
+            "fn f() -> Integer {\n    let x = 1.5;\n    to_i32(x)\n}\nf()",
+            "R0001",
+        ),
+    ];
+    for (label, src, code) in cases {
+        let ast = run(src, "", Mode::Ast);
+        let vm = run(src, "", Mode::Vm);
+        let default = run(src, "", Mode::Default);
+        assert_eq!(ast.error, Some(code), "{label}");
+        assert_eq!(vm.error, ast.error, "{label}");
+        assert_eq!(default.error, ast.error, "{label}");
+        assert_eq!(ast.error_location, vm.error_location, "{label} (vm span)");
+        assert_eq!(
+            ast.error_location, default.error_location,
+            "{label} (default span)"
+        );
+        assert!(ast.error_location.is_some(), "{label}: missing span");
+    }
+}
+
+#[test]
+fn parity_f64_accumulation_ignores_closed_form() {
+    let src = "let mut s = 0.0;\nfor i in 0..100 { s += i * 0.1; }\ns";
+    let (ast, _, _) = assert_parity("f64 accumulation", src, "");
+    let ast_value = ast.value.expect("value");
+    prima_stdlib::init();
+    let mut off = Evaluator::new();
+    let off_value = off
+        .eval_value("config { loop_optimization := false }\nlet mut s = 0.0;\nfor i in 0..100 { s += i * 0.1; }\ns")
+        .expect("eval failed");
+    assert_eq!(
+        ast_value, off_value,
+        "F64 accumulation must be bit-identical"
+    );
 }

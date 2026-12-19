@@ -1217,6 +1217,8 @@ let n = len(squares);         // → 10
 
 **Iterables**: `Array`, `Dict` (keys), `Set`, `range`, `String` (character sequence), `Tuple`. `for`/`parfor`/`in`/comprehensions all use the unified iteration protocol.
 
+`for`/`parfor` statements accept both range and iterable sources: `for x in <iterable>` (the source is evaluated once before the loop binding exists) and `for i in a..b [step n]`. Loop bindings accept the same irrefutable patterns as `let` (for example `for (k, v) in d.items()`).
+
 ---
 
 ## 12. Variables, Scoping, and Ownership
@@ -1377,6 +1379,15 @@ for i in 0..10 step 2 {
     print(i);                      // 0, 2, 4, 6, 8
 }
 
+// unified iteration protocol: any iterable + destructuring bindings
+for x in [1, 2, 3] { total += x; }
+for (k, v) in d.items() { print(k, v); }
+for ch in "hi" { print(ch); }
+
+// Range bounds are evaluated once before the loop starts and must be integers (non-integers or
+// fractional F64 values report a type error); the closed-form summation optimization applies only
+// to exact accumulators, so F64 accumulation keeps per-iteration rounding.
+
 // explicit parallel loop
 parfor i in 0..n {
     A[i] = compute(i);             // the iteration body must be side-effect free
@@ -1460,8 +1471,9 @@ from mymath import *;           // wildcard (not recommended)
 - **Nested module paths** `a::b::c`.
 - **Visibility modifiers**:
   - `pub`: public, visible across modules.
-  - `pub(mod)`: visible in the current module (module-level, equivalent to Rust `pub(crate)` semantics: visible to all items **within this module**, invisible outside).
+  - `pub(mod)`: visible in the current module (module-level, equivalent to Rust `pub(crate)` semantics: visible to all items **within this module**, invisible outside); a top-level `pub(mod)` item is not exported to importers.
   - No modifier: private to the enclosing **class**/scope.
+  - Visibility violations (accessing a private or `pub(mod)` item/class member/field/associated function across modules, or constructing/matching private fields from outside) report `E0032` consistently in `prima check` and evaluation; using `self`/`Self` outside a class method/body reports `E0062`.
 
 **Example**:
 
@@ -1720,6 +1732,8 @@ let y = v.get(10).unwrap_or(0);  // 0
 ### 16.4 Diagnostic Format
 
 **Format**: **number + source location (file:line:col) + relevant expression (LaTeX) + recovery suggestion**.
+
+`did you mean` suggestions are selected deterministically (edit distance first, then lexicographic name), independent of candidate iteration order.
 
 **Error example**:
 
@@ -2275,6 +2289,7 @@ with config { overload_policy := deny } {    // using it is an error
   - A function is called more than a threshold number of times (e.g. 100).
   - An explicit `@jit` annotation: `let f(x) @jit = x^2 + sin(x)`.
 - **Exactness gate**: automatic hot-path compilation is enabled **only when every argument is `Real`**. Calls with `Integer`/`Rational`/fixed-width integer arguments keep the exact symbolic/numeric path (§6.1 "exact by default") and are never silently demoted to `F64` as the call count grows. An explicit `@jit` annotation means the user accepts `F64` numeric execution for that function: its arguments may be any non-complex number and its result is returned as `Real`.
+- **Result-shape gate**: automatic hot-path compilation must not change observable result kinds — it applies only to pure arithmetic MFn bodies (arithmetic operations and integer-constant powers). Bodies containing `sin`/`exp`/`ln` builtins or non-integer powers keep returning symbolic expressions for `Real` arguments on the interpreted path and are not automatically compiled (explicit `@jit`/`jit(...)` paths are unaffected).
 - **Batched algorithms**: integrate with BLAS (OpenBLAS/MKL) and LAPACK via `nalgebra` or `faer`.
 
 **Optimization pipeline rollout** (§10.2): the JIT phase applies constant folding, CSE, loop optimization, and **automatic inlining**; the AOT phase additionally performs dead-code elimination and module-level optimization.

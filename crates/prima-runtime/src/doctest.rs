@@ -40,7 +40,7 @@ pub fn extract_blocks(program: &Program, src: &str) -> Vec<DocBlock> {
 
 fn extract_from_stmt(stmt: &Stmt, src: &str, out: &mut Vec<DocBlock>) {
     match stmt {
-        Stmt::Pub(inner) => extract_from_stmt(inner, src, out),
+        Stmt::Pub { inner, .. } => extract_from_stmt(inner, src, out),
         Stmt::Let { docs, .. }
         | Stmt::Const { docs, .. }
         | Stmt::FnDef { docs, .. }

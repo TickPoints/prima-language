@@ -70,15 +70,17 @@ Program {
                         docs: None,
                     },
                     For {
-                        var: Spanned {
-                            value: "i",
-                            span: Span {
-                                start: 80,
-                                end: 81,
+                        pat: Binding(
+                            Spanned {
+                                value: "i",
+                                span: Span {
+                                    start: 80,
+                                    end: 81,
+                                },
                             },
-                        },
-                        range: (
-                            Expr {
+                        ),
+                        iter: Range {
+                            start: Expr {
                                 kind: Literal(
                                     Integer(
                                         "0",
@@ -89,7 +91,7 @@ Program {
                                     end: 86,
                                 },
                             },
-                            Expr {
+                            end: Expr {
                                 kind: Literal(
                                     Integer(
                                         "3",
@@ -100,8 +102,8 @@ Program {
                                     end: 89,
                                 },
                             },
-                        ),
-                        step: None,
+                            step: None,
+                        },
                         body: Block {
                             stmts: [
                                 Expr(

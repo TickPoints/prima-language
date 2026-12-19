@@ -25,7 +25,7 @@ pub(crate) fn stmt_docs(stmt: &Stmt) -> Option<&DocComment> {
         | Stmt::FnDef { docs, .. }
         | Stmt::MathDef { docs, .. }
         | Stmt::ClassDef { docs, .. } => docs.as_ref(),
-        Stmt::Pub(inner) => stmt_docs(inner),
+        Stmt::Pub { inner, .. } => stmt_docs(inner),
         _ => None,
     }
 }

@@ -5,7 +5,7 @@
 //! at `crate::fmt`.
 
 use prima_syntax::ast::{
-    Annotation, AssignOp, Block, ClassMember, ClassMemberKind, ImplOp, Stmt, Visibility,
+    Annotation, AssignOp, Block, ClassMember, ClassMemberKind, ForIter, ImplOp, Stmt, Visibility,
 };
 
 use super::config::format_config_entry;
@@ -28,7 +28,7 @@ fn needs_semicolon(stmt: &Stmt) -> bool {
         | Stmt::WhileLet { .. }
         | Stmt::Match { .. }
         | Stmt::WithConfig { .. } => false,
-        Stmt::Pub(inner) => needs_semicolon(inner),
+        Stmt::Pub { inner, .. } => needs_semicolon(inner),
         _ => true,
     }
 }
@@ -60,9 +60,9 @@ pub(crate) fn format_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
     push_indent(indent, out);
     // Unwrap `pub` so the inner statement renders with the visibility prefix and the
     // `;` rule follows the inner statement kind (spec §15.2).
-    let (is_pub, inner) = match stmt {
-        Stmt::Pub(inner) => (true, &**inner),
-        other => (false, other),
+    let (vis, inner) = match stmt {
+        Stmt::Pub { vis, inner } => (Some(*vis), &**inner),
+        other => (None, other),
     };
     match inner {
         Stmt::Let {
@@ -72,8 +72,8 @@ pub(crate) fn format_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
             value,
             ..
         } => {
-            if is_pub {
-                out.push_str("pub ");
+            if let Some(v) = vis {
+                format_visibility(v, out);
             }
             out.push_str("let ");
             if *mut_ {
@@ -93,8 +93,8 @@ pub(crate) fn format_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
             value,
             ..
         } => {
-            if is_pub {
-                out.push_str("pub ");
+            if let Some(v) = vis {
+                format_visibility(v, out);
             }
             out.push_str("const ");
             out.push_str(&name.value);
@@ -112,8 +112,8 @@ pub(crate) fn format_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
             ..
         } => {
             format_annotations(annotations, out);
-            if is_pub {
-                out.push_str("pub ");
+            if let Some(v) = vis {
+                format_visibility(v, out);
             }
             out.push_str("fn ");
             out.push_str(&name.value);
@@ -130,8 +130,8 @@ pub(crate) fn format_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
             body,
             ..
         } => {
-            if is_pub {
-                out.push_str("pub ");
+            if let Some(v) = vis {
+                format_visibility(v, out);
             }
             out.push_str("let ");
             out.push_str(&name.value);
@@ -148,8 +148,8 @@ pub(crate) fn format_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
             ..
         } => {
             format_annotations(annotations, out);
-            if is_pub {
-                out.push_str("pub ");
+            if let Some(v) = vis {
+                format_visibility(v, out);
             }
             out.push_str("class ");
             out.push_str(&name.value);
@@ -166,8 +166,8 @@ pub(crate) fn format_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
             members,
             ..
         } => {
-            if is_pub {
-                out.push_str("pub ");
+            if let Some(v) = vis {
+                format_visibility(v, out);
             }
             out.push_str("impl ops::");
             out.push_str(impl_op_name(*op));
@@ -192,36 +192,22 @@ pub(crate) fn format_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
         }
         Stmt::Expr(e) => format_expr(e, 0, out),
         Stmt::For {
-            var,
-            range,
-            step,
-            body,
-            ..
+            pat, iter, body, ..
         } => {
             out.push_str("for ");
-            out.push_str(&var.value);
+            format_pattern(pat, out);
             out.push_str(" in ");
-            format_expr(&range.0, 0, out);
-            out.push_str("..");
-            format_expr(&range.1, 0, out);
-            format_step(step, out);
+            format_for_iter(iter, out);
             out.push(' ');
             format_block(body, indent, out);
         }
         Stmt::ParFor {
-            var,
-            range,
-            step,
-            body,
-            ..
+            pat, iter, body, ..
         } => {
             out.push_str("parfor ");
-            out.push_str(&var.value);
+            format_pattern(pat, out);
             out.push_str(" in ");
-            format_expr(&range.0, 0, out);
-            out.push_str("..");
-            format_expr(&range.1, 0, out);
-            format_step(step, out);
+            format_for_iter(iter, out);
             out.push(' ');
             format_block(body, indent, out);
         }
@@ -311,7 +297,7 @@ pub(crate) fn format_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
             out.push_str(" } ");
             format_block(body, indent, out);
         }
-        Stmt::Pub(_) => unreachable!("`pub` is unwrapped at the top of `format_stmt`"),
+        Stmt::Pub { .. } => unreachable!("`pub` is unwrapped at the top of `format_stmt`"),
     }
     if needs_semicolon(inner) {
         out.push(';');
@@ -345,6 +331,18 @@ fn assign_op_name(op: AssignOp) -> &'static str {
         AssignOp::Assign => "=",
         AssignOp::AddAssign => "+=",
         AssignOp::SubAssign => "-=",
+    }
+}
+
+fn format_for_iter(iter: &ForIter, out: &mut String) {
+    match iter {
+        ForIter::Range { start, end, step } => {
+            format_expr(start, 0, out);
+            out.push_str("..");
+            format_expr(end, 0, out);
+            format_step(step, out);
+        }
+        ForIter::Iterable(e) => format_expr(e, 0, out),
     }
 }
 

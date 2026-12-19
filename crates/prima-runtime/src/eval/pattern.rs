@@ -13,6 +13,7 @@ impl Evaluator {
     ) -> Result<Value, RuntimeError> {
         let sv = self.eval_expr(env, scrutinee)?;
         for arm in arms {
+            self.validate_pattern_visibility(&arm.pattern)?;
             if let Some(bindings) = self.match_pattern(env, &sv, &arm.pattern) {
                 let scope = Env::child(env);
                 for (name, val) in bindings {
@@ -29,6 +30,48 @@ impl Evaluator {
             }
         }
         crate::error::type_err("match is non-exhaustive")
+    }
+
+    /// Check class-pattern field visibility (spec §15.2): destructuring private/`pub(mod)` fields
+    /// outside the class/module is `E0032`.
+    pub(crate) fn validate_pattern_visibility(&self, p: &Pattern) -> Result<(), RuntimeError> {
+        match p {
+            Pattern::Struct { name, fields, .. } => {
+                if let Some(def) = self.class_defs.get(&name.value) {
+                    for fp in fields {
+                        if let Some(field_def) = def.fields.get(&fp.name.value)
+                            && !self.field_accessible(def, field_def)
+                        {
+                            return Err(RuntimeError::CompileDiagnostic {
+                                code: "E0032",
+                                message: format!(
+                                    "field `{}` of `{}` is not accessible from this context",
+                                    fp.name.value, def.name
+                                ),
+                            });
+                        }
+                        if let Some(sub) = &fp.pat {
+                            self.validate_pattern_visibility(sub)?;
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Pattern::Tuple(pats, _) | Pattern::Array(pats, _) | Pattern::Or(pats) => {
+                for sub in pats {
+                    self.validate_pattern_visibility(sub)?;
+                }
+                Ok(())
+            }
+            Pattern::Variant { args, .. } => {
+                for sub in args {
+                    self.validate_pattern_visibility(sub)?;
+                }
+                Ok(())
+            }
+            Pattern::Group(inner) => self.validate_pattern_visibility(inner),
+            _ => Ok(()),
+        }
     }
 
     /// Full pattern matching (spec §4.4): returns the bindings the pattern produces, or `None` on mismatch.

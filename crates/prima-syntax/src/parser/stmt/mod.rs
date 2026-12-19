@@ -48,14 +48,14 @@ impl Parser {
         // and other annotated items still attach them here. A `pub` wraps the item, which has
         // already handled the annotations itself.
         let stmt = match &stmt {
-            Stmt::FnDef { .. } | Stmt::Pub(_) => stmt,
+            Stmt::FnDef { .. } | Stmt::Pub { .. } => stmt,
             _ if !annotations.is_empty() => self.apply_annotations(stmt, &annotations)?,
             _ => stmt,
         };
         // Attach the doc comment to definition statements; anything else warns `W0007` (spec §4.1).
         // `pub`-wrapped items already consumed their docs inside `parse_pub_stmt`.
         let stmt = match &stmt {
-            Stmt::Pub(_) => stmt,
+            Stmt::Pub { .. } => stmt,
             _ => self.attach_docs(stmt, docs)?,
         };
         // Statement terminator (spec §4.2): block-level statements may omit `;`; the rest require `;`.
@@ -73,7 +73,7 @@ impl Parser {
             | Stmt::WhileLet { .. }
             | Stmt::Match { .. }
             | Stmt::WithConfig { .. } => self.finish_block_statement(),
-            Stmt::Pub(inner) => match &**inner {
+            Stmt::Pub { inner, .. } => match &**inner {
                 Stmt::FnDef { .. }
                 | Stmt::ClassDef { .. }
                 | Stmt::Impl { .. }

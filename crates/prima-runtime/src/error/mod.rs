@@ -395,9 +395,6 @@ impl RuntimeError {
             | RuntimeError::Interrupted
             | RuntimeError::UnsupportedFeature { .. }
             | RuntimeError::BroadcastDisabled
-            | RuntimeError::SelfOutsideMethod
-            | RuntimeError::PrivateMethod { .. }
-            | RuntimeError::ModuleOnlyMethod { .. }
             | RuntimeError::MethodNeedsInstance { .. }
             | RuntimeError::AssociatedFunctionCalled { .. }
             | RuntimeError::MissingSelfReceiver
@@ -407,6 +404,8 @@ impl RuntimeError {
             | RuntimeError::NotInitialized { .. }
             | RuntimeError::UnknownOptLevel { .. }
             | RuntimeError::Internal { .. } => "R0011",
+            RuntimeError::SelfOutsideMethod => "E0062",
+            RuntimeError::PrivateMethod { .. } | RuntimeError::ModuleOnlyMethod { .. } => "E0032",
             RuntimeError::MissingKey => "R0012",
             RuntimeError::CustomError { .. } => "R0011",
             RuntimeError::NotMethodReceiver { .. } => "R0009",

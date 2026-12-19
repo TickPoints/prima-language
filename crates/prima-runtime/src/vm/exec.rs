@@ -46,6 +46,14 @@ pub struct Vm<'a> {
     to_f64_builtin: Option<(u64, bool)>,
 }
 
+/// Attach `span` to a runtime error carried inside a `VmError`; capability limits pass through.
+fn vm_attach_span(e: VmError, span: prima_syntax::Span) -> VmError {
+    match e {
+        VmError::Runtime(err) => VmError::Runtime(crate::error::attach_span(err, span)),
+        other => other,
+    }
+}
+
 fn pop(stack: &mut Vec<Value>) -> Value {
     stack.pop().unwrap_or(Value::Nil)
 }
@@ -264,11 +272,15 @@ impl Evaluator {
                             (
                                 Some(Value::Number(Number::Real(Real::F64(x)))),
                                 Some(Value::Number(Number::Real(Real::F64(y)))),
-                            ) => *x < *y,
+                            ) if !x.is_nan() && !y.is_nan() => *x < *y,
                             _ => {
+                                let span = frame_span(frame);
                                 let va = frame.slots.get(a as usize).cloned().unwrap_or(Value::Nil);
                                 let vb = frame.slots.get(b as usize).cloned().unwrap_or(Value::Nil);
-                                match self.eval_compare(AstBinOp::Lt, va, vb)? {
+                                match self
+                                    .eval_compare(AstBinOp::Lt, va, vb)
+                                    .map_err(|e| crate::error::attach_span(e, span))?
+                                {
                                     Value::Bool(b) => b,
                                     _ => {
                                         let span = frame_span(frame);
@@ -299,11 +311,15 @@ impl Evaluator {
                             (
                                 Some(Value::Number(Number::Real(Real::F64(x)))),
                                 Some(Value::Number(Number::Real(Real::F64(y)))),
-                            ) => *x <= *y,
+                            ) if !x.is_nan() && !y.is_nan() => *x <= *y,
                             _ => {
+                                let span = frame_span(frame);
                                 let va = frame.slots.get(a as usize).cloned().unwrap_or(Value::Nil);
                                 let vb = frame.slots.get(b as usize).cloned().unwrap_or(Value::Nil);
-                                match self.eval_compare(AstBinOp::Le, va, vb)? {
+                                match self
+                                    .eval_compare(AstBinOp::Le, va, vb)
+                                    .map_err(|e| crate::error::attach_span(e, span))?
+                                {
                                     Value::Bool(b) => b,
                                     _ => {
                                         let span = frame_span(frame);
@@ -366,7 +382,9 @@ impl Evaluator {
                                 }
                             }
                             (base, idx) => {
-                                let v = super::helpers::vm_index(self, base, idx)?;
+                                let span = frame_span(frame);
+                                let v = super::helpers::vm_index(self, base, idx)
+                                    .map_err(|e| crate::error::attach_span(e, span))?;
                                 vm.stack.push(v);
                             }
                         }
@@ -537,7 +555,10 @@ impl Evaluator {
                                 }));
                             }
                             (Value::Number(x), Value::Number(y)) => {
-                                let r = self.vm_compare_numbers(cmp_binop(&op), x, y)?;
+                                let span = frame_span(frame);
+                                let r = self
+                                    .vm_compare_numbers(cmp_binop(&op), x, y)
+                                    .map_err(|e| crate::error::attach_span(e, span))?;
                                 vm.stack.push(r);
                             }
                             (a, b) => {
@@ -688,7 +709,14 @@ impl Evaluator {
                                     }
                                 }
                                 let args = split_args(&mut vm.stack, argc as usize);
-                                self.vm_call_builtin(&mut vm, b, args)?;
+                                let span = vm.current_span();
+                                self.vm_call_builtin(&mut vm, b, args)
+                                    .map_err(|e| match e {
+                                        VmError::Runtime(err) => {
+                                            VmError::Runtime(crate::error::attach_span(err, span))
+                                        }
+                                        other => other,
+                                    })?;
                                 continue 'dispatch;
                             }
                             Some((e, Callee::ProgramFn(idx))) if e == epoch => {
@@ -940,13 +968,17 @@ impl Evaluator {
                         }
                     }
                     Op::RegIndex { dst, arr, idx } => {
-                        let v = reg_index_read(self, frame, arr, idx)?;
+                        let span = frame_span(frame);
+                        let v = reg_index_read(self, frame, arr, idx)
+                            .map_err(|e| crate::error::attach_span(e, span))?;
                         if let Some(s) = frame.slots.get_mut(dst as usize) {
                             *s = v;
                         }
                     }
                     Op::RegIndexPush { arr, idx } => {
-                        let v = reg_index_read(self, frame, arr, idx)?;
+                        let span = frame_span(frame);
+                        let v = reg_index_read(self, frame, arr, idx)
+                            .map_err(|e| crate::error::attach_span(e, span))?;
                         vm.stack.push(v);
                     }
                     // Void register pushes: emitted only for the statement form `local.push(arg)`,
@@ -964,7 +996,9 @@ impl Evaluator {
                             // behavior in the AST path; delegate in place so the body is not re-run.
                             let receiver =
                                 frame.slots.get(arr as usize).cloned().unwrap_or(Value::Nil);
-                            super::helpers::vm_method_value(self, env, receiver, "push", vec![v])?;
+                            let span = frame_span(frame);
+                            super::helpers::vm_method_value(self, env, receiver, "push", vec![v])
+                                .map_err(|e| crate::error::attach_span(e, span))?;
                         }
                     }
                     Op::RegPushImm { arr, imm } => {
@@ -977,7 +1011,9 @@ impl Evaluator {
                         } else {
                             let receiver =
                                 frame.slots.get(arr as usize).cloned().unwrap_or(Value::Nil);
-                            super::helpers::vm_method_value(self, env, receiver, "push", vec![v])?;
+                            let span = frame_span(frame);
+                            super::helpers::vm_method_value(self, env, receiver, "push", vec![v])
+                                .map_err(|e| crate::error::attach_span(e, span))?;
                         }
                     }
                     Op::RegFill { arr, lo, hi, imm } => {
@@ -1045,27 +1081,34 @@ impl Evaluator {
                                     receiver.clone(),
                                     "push",
                                     vec![v.clone()],
-                                )?;
+                                )
+                                .map_err(|e| crate::error::attach_span(e, span))?;
                             }
                         }
                     }
                     Op::RegIndexStore { arr, idx, src } => {
                         let v = frame.slots.get(src as usize).cloned().unwrap_or(Value::Nil);
+                        let span = frame_span(frame);
                         if let Some(Value::Number(Number::Small(i))) = frame.slots.get(idx as usize)
                         {
                             let i = *i;
-                            reg_index_store_small(self, frame, arr, i, v)?;
+                            reg_index_store_small(self, frame, arr, i, v)
+                                .map_err(|e| vm_attach_span(e, span))?;
                         } else {
-                            reg_index_store(self, frame, arr, idx, v)?;
+                            reg_index_store(self, frame, arr, idx, v)
+                                .map_err(|e| vm_attach_span(e, span))?;
                         }
                     }
                     Op::RegIndexStoreImm { arr, idx, imm } => {
+                        let span = frame_span(frame);
                         if let Some(Value::Number(Number::Small(i))) = frame.slots.get(idx as usize)
                         {
                             let i = *i;
-                            reg_index_store_small(self, frame, arr, i, imm.to_value())?;
+                            reg_index_store_small(self, frame, arr, i, imm.to_value())
+                                .map_err(|e| vm_attach_span(e, span))?;
                         } else {
-                            reg_index_store(self, frame, arr, idx, imm.to_value())?;
+                            reg_index_store(self, frame, arr, idx, imm.to_value())
+                                .map_err(|e| vm_attach_span(e, span))?;
                         }
                     }
                     Op::BranchLocalCmpSum { le, a, b, imm, off } => {
@@ -1093,11 +1136,14 @@ impl Evaluator {
                                     Imm::Int(imm).to_value(),
                                     span,
                                 )?;
-                                match self.eval_compare(
-                                    if le { AstBinOp::Le } else { AstBinOp::Lt },
-                                    va,
-                                    rhs,
-                                )? {
+                                match self
+                                    .eval_compare(
+                                        if le { AstBinOp::Le } else { AstBinOp::Lt },
+                                        va,
+                                        rhs,
+                                    )
+                                    .map_err(|e| crate::error::attach_span(e, span))?
+                                {
                                     Value::Bool(b) => b,
                                     _ => {
                                         return Err(crate::error::attach_span(

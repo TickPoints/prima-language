@@ -73,7 +73,7 @@ fn check_stmt(stmt: &Stmt, warnings: &mut Vec<SyntaxWarning>) {
             }
         }
         Stmt::WithConfig { body, .. } => check_block(body, warnings),
-        Stmt::Pub(inner) => check_stmt(inner, warnings),
+        Stmt::Pub { inner, .. } => check_stmt(inner, warnings),
         Stmt::Match { .. }
         | Stmt::Let { .. }
         | Stmt::Const { .. }
@@ -104,6 +104,6 @@ fn stmt_span(stmt: &Stmt) -> Span {
         | Stmt::Return { span, .. }
         | Stmt::WithConfig { span, .. } => *span,
         Stmt::Expr(expr) => expr.span,
-        Stmt::Pub(inner) => stmt_span(inner),
+        Stmt::Pub { inner, .. } => stmt_span(inner),
     }
 }

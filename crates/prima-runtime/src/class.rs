@@ -45,6 +45,9 @@ pub enum MethodNature {
 /// backend for the builtin classes (spec §18.1).
 #[derive(Clone)]
 pub struct MethodDef {
+    /// Defining module path, used to restore the module context for `pub(mod)` visibility while
+    /// the method body executes.
+    pub module: String,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
     pub body: Option<Block>,
@@ -69,6 +72,8 @@ pub struct ClassDef {
     pub name: String,
     /// Module path the class was defined in (`""` for the entry/root module), for `pub(mod)` visibility (spec §15.2).
     pub module: String,
+    /// Class-level visibility (spec §15.2): only `pub` classes are exported across modules.
+    pub vis: Visibility,
     pub fields: HashMap<String, FieldDef>,
     pub methods: HashMap<String, MethodDef>,
     /// `///` doc comment preceding the class (spec §4.1).

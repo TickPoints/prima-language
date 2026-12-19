@@ -49,7 +49,7 @@ fn collect_keys(
     top_level: &mut BTreeSet<String>,
 ) {
     match stmt {
-        Stmt::Pub(inner) => collect_keys(module, inner, all, top_level),
+        Stmt::Pub { inner, .. } => collect_keys(module, inner, all, top_level),
         Stmt::FnDef {
             name, annotations, ..
         } => {
@@ -102,7 +102,7 @@ fn declared_builtin_tiers_match_registered_metadata() {
 
 fn collect_tier_mismatches(module: &str, stmt: &Stmt, out: &mut Vec<String>) {
     match stmt {
-        Stmt::Pub(inner) => collect_tier_mismatches(module, inner, out),
+        Stmt::Pub { inner, .. } => collect_tier_mismatches(module, inner, out),
         Stmt::FnDef {
             name, annotations, ..
         } => check_tier(module, &name.value, annotations, out),

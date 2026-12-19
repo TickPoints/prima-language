@@ -13,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 use prima_core::{BuiltinSymbols, ExprId, ExprPool, SymbolTable, Value};
 use prima_syntax::ast::{
     Annotation, Block, ConfigBlock, ImportItem, ImportKind, Param, Pattern, Program, Stmt, Type,
+    Visibility,
 };
 use prima_syntax::{Span, SyntaxWarning};
 
@@ -43,6 +44,8 @@ impl Evaluator {
             output_is_terminal: std::io::stdout().is_terminal(),
             config: vec![Config::default()],
             module_items: HashMap::new(),
+            module_decls: HashMap::new(),
+            class_ctx_stack: Vec::new(),
             warnings: Vec::new(),
             class_defs: HashMap::new(),
             instances: HashMap::new(),
@@ -75,6 +78,8 @@ impl Evaluator {
             output_is_terminal: is_terminal,
             config: vec![Config::default()],
             module_items: HashMap::new(),
+            module_decls: HashMap::new(),
+            class_ctx_stack: Vec::new(),
             warnings: Vec::new(),
             class_defs: HashMap::new(),
             instances: HashMap::new(),
@@ -225,6 +230,7 @@ impl Evaluator {
             params: params.to_vec(),
             ret: ret.clone(),
             body: body.clone(),
+            module: self.current_module.clone(),
             env: Rc::clone(env),
             native,
             level,
@@ -236,6 +242,7 @@ impl Evaluator {
         let graph = ModuleGraph::load(path)?;
         self.reset_config();
         self.module_items.clear();
+        self.module_decls.clear();
         // The entry module's global policies are polluting (spec §13.1): push them before
         // dependency modules are initialized so they observe `domain`/`undefined_handling` too.
         self.push_module_config(graph.root.program.config.as_ref())?;
@@ -261,6 +268,7 @@ impl Evaluator {
         let graph = ModuleGraph::load(path)?;
         self.reset_config();
         self.module_items.clear();
+        self.module_decls.clear();
         self.push_module_config(graph.root.program.config.as_ref())?;
         for dep in &graph.deps {
             if let Err(e) = self.eval_module(dep) {
@@ -392,10 +400,28 @@ impl Evaluator {
         env: &EnvRef,
         unit: &ModuleUnit,
     ) -> Result<HashMap<String, NamespaceItem>, RuntimeError> {
+        // Record every declared top-level name with its visibility so private/`pub(mod)` access
+        // can be distinguished from an unknown item at runtime (`E0032`, spec §15.2).
+        let mut decls: HashMap<String, Visibility> = HashMap::new();
+        for stmt in &unit.program.stmts {
+            match stmt {
+                Stmt::Pub { vis, inner } => {
+                    for name in top_level_names(inner) {
+                        decls.insert(name, *vis);
+                    }
+                }
+                other => {
+                    for name in top_level_names(other) {
+                        decls.insert(name, Visibility::Private);
+                    }
+                }
+            }
+        }
+        self.module_decls.insert(self.current_module.clone(), decls);
         let mut items = HashMap::new();
         for stmt in &unit.program.stmts {
             match stmt {
-                Stmt::Pub(inner) => self.collect_pub(env, inner, &mut items)?,
+                Stmt::Pub { vis, inner } => self.collect_pub(env, *vis, inner, &mut items)?,
                 other => {
                     self.eval_stmt(env, other)?;
                 }
@@ -407,6 +433,7 @@ impl Evaluator {
     pub(crate) fn collect_pub(
         &mut self,
         env: &EnvRef,
+        vis: Visibility,
         inner: &Stmt,
         items: &mut HashMap<String, NamespaceItem>,
     ) -> Result<(), RuntimeError> {
@@ -423,12 +450,15 @@ impl Evaluator {
                 let f = Function::User {
                     params: params.clone(),
                     body: body.clone(),
+                    module: self.current_module.clone(),
                     env: Rc::clone(env),
                     parallel,
                     hot: Arc::new(HotState::new(force)),
                 };
                 env.borrow_mut().set_func(&name.value, f.clone());
-                items.insert(name.value.clone(), NamespaceItem::Func(f));
+                if vis == Visibility::Public {
+                    items.insert(name.value.clone(), NamespaceItem::Func(f));
+                }
                 Ok(())
             }
             Stmt::FnDef {
@@ -456,13 +486,16 @@ impl Evaluator {
                         params: params.clone(),
                         ret: ret.clone(),
                         body: body.clone(),
+                        module: self.current_module.clone(),
                         env: Rc::clone(env),
                         vm: Rc::new(OnceLock::new()),
                         jit: Rc::new(OnceLock::new()),
                     }
                 };
                 env.borrow_mut().set_func(&name.value, f.clone());
-                items.insert(name.value.clone(), NamespaceItem::Func(f));
+                if vis == Visibility::Public {
+                    items.insert(name.value.clone(), NamespaceItem::Func(f));
+                }
                 Ok(())
             }
             Stmt::Let {
@@ -473,7 +506,9 @@ impl Evaluator {
             | Stmt::Const { name, value, .. } => {
                 let v = self.eval_expr(env, value)?;
                 env.borrow_mut().set_value(&name.value, v.clone());
-                items.insert(name.value.clone(), NamespaceItem::Val(v));
+                if vis == Visibility::Public {
+                    items.insert(name.value.clone(), NamespaceItem::Val(v));
+                }
                 Ok(())
             }
             Stmt::ClassDef {
@@ -482,9 +517,12 @@ impl Evaluator {
                 docs,
                 ..
             } => {
-                let def = self.build_class_def(name, members, docs.as_ref(), env)?;
+                let def = self.build_class_def(name, members, docs.as_ref(), env, vis)?;
                 self.register_class(def.clone());
-                items.insert(def.name.clone(), NamespaceItem::Class(def));
+                env.borrow_mut().set_class(&def.name.clone(), def.clone());
+                if vis == Visibility::Public {
+                    items.insert(def.name.clone(), NamespaceItem::Class(def));
+                }
                 Ok(())
             }
             _ => crate::error::type_err("`pub` only applies to `let`/`const`/`fn`/`class`"),
@@ -527,6 +565,7 @@ impl Evaluator {
                             message: format!("conflicting import: module `{ns}`"),
                         });
                     }
+                    env.borrow_mut().set_module_path(&ns, &key);
                 }
                 ImportKind::From {
                     items: from_items, ..
@@ -553,12 +592,24 @@ impl Evaluator {
                                 }
                             }
                             ImportItem::Name { name, alias } => {
-                                let item = module.get(&name.value).cloned().ok_or_else(|| {
-                                    RuntimeError::RuntimeImport(format!(
-                                        "module `{key}` has no public item `{}`",
-                                        name.value
-                                    ))
-                                })?;
+                                let item = match module.get(&name.value).cloned() {
+                                    Some(it) => it,
+                                    None => {
+                                        if self.module_has_decl(&key, &name.value) {
+                                            return Err(RuntimeError::CompileDiagnostic {
+                                                code: "E0032",
+                                                message: format!(
+                                                    "`{}` is private in module `{key}`",
+                                                    name.value
+                                                ),
+                                            });
+                                        }
+                                        return Err(RuntimeError::RuntimeImport(format!(
+                                            "module `{key}` has no public item `{}`",
+                                            name.value
+                                        )));
+                                    }
+                                };
                                 let target = alias
                                     .as_ref()
                                     .map(|a| a.value.clone())
@@ -579,10 +630,62 @@ impl Evaluator {
         Ok(())
     }
 
+    /// Whether module `key` declares `item` (public or not), used to report private imports as `E0032`.
+    pub(crate) fn module_has_decl(&self, key: &str, item: &str) -> bool {
+        self.module_decls
+            .get(key)
+            .is_some_and(|d| d.contains_key(item))
+    }
+
+    /// Look up a declared item's visibility across a module path, flattening nested module/item
+    /// keys the same way `lookup_module_item_flat` resolves them.
+    pub(crate) fn private_decl_visibility(
+        &self,
+        env: &EnvRef,
+        ns: &str,
+        item: &str,
+    ) -> Option<Visibility> {
+        let mut actual = env
+            .borrow()
+            .module_path(ns)
+            .unwrap_or_else(|| ns.to_string());
+        if let Some(vis) = self
+            .module_decls
+            .get(&actual)
+            .and_then(|d| d.get(item))
+            .copied()
+            && vis != Visibility::Public
+        {
+            return Some(vis);
+        }
+        // Also try the raw namespace (e.g. a `from` import path) and flattened nested keys.
+        if actual != ns {
+            actual = ns.to_string();
+        }
+        let segments: Vec<&str> = actual.split("::").collect();
+        for i in 1..segments.len() {
+            let mod_key = segments[..i].join("::");
+            let item_key = format!("{}::{item}", segments[i..].join("::"));
+            if let Some(vis) = self
+                .module_decls
+                .get(&mod_key)
+                .and_then(|d| d.get(&item_key))
+                .copied()
+                && vis != Visibility::Public
+            {
+                return Some(vis);
+            }
+        }
+        None
+    }
+
     /// Bind one imported item into the environment; classes are registered in the class registry (spec §15.2).
     pub(crate) fn bind_imported_item(&mut self, env: &EnvRef, name: &str, item: &NamespaceItem) {
         match item {
-            NamespaceItem::Class(def) => self.register_class(def.clone()),
+            NamespaceItem::Class(def) => {
+                self.register_class(def.clone());
+                env.borrow_mut().set_class(name, def.clone());
+            }
             other => env.borrow_mut().bind_item(name, other.clone()),
         }
     }
@@ -832,5 +935,49 @@ impl Evaluator {
             Value::Option(Some(v)) => self.format_value(v),
             Value::Option(None) => "none".into(),
         }
+    }
+}
+
+/// Names bound by one top-level item (`let` patterns may bind several), mirroring the checker's
+/// `item_names`. Used to record module declarations for visibility diagnostics.
+fn top_level_names(stmt: &Stmt) -> Vec<String> {
+    match stmt {
+        Stmt::Let { pat, .. } => {
+            let mut names = Vec::new();
+            collect_pattern_names(pat, &mut names);
+            names
+        }
+        Stmt::Const { name, .. }
+        | Stmt::FnDef { name, .. }
+        | Stmt::MathDef { name, .. }
+        | Stmt::ClassDef { name, .. } => vec![name.value.clone()],
+        _ => Vec::new(),
+    }
+}
+
+fn collect_pattern_names(pat: &Pattern, out: &mut Vec<String>) {
+    match pat {
+        Pattern::Binding(name) => out.push(name.value.clone()),
+        Pattern::Tuple(pats, _) | Pattern::Array(pats, _) | Pattern::Or(pats) => {
+            for p in pats {
+                collect_pattern_names(p, out);
+            }
+        }
+        Pattern::Struct { fields, .. } => {
+            for f in fields {
+                if let Some(p) = &f.pat {
+                    collect_pattern_names(p, out);
+                } else {
+                    out.push(f.name.value.clone());
+                }
+            }
+        }
+        Pattern::Variant { args, .. } => {
+            for p in args {
+                collect_pattern_names(p, out);
+            }
+        }
+        Pattern::Group(inner) => collect_pattern_names(inner, out),
+        Pattern::Wildcard(_) | Pattern::Literal(_) | Pattern::Range { .. } => {}
     }
 }

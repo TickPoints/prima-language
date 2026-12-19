@@ -2,7 +2,9 @@
 
 use std::collections::HashSet;
 
-use prima_syntax::ast::{ComprehensionClause, Expr, FStringPart, IndexItem, Spanned};
+use prima_syntax::ast::{
+    ComprehensionClause, Expr, ExprKind, FStringPart, IndexItem, Spanned, Visibility,
+};
 
 use prima_core::suggest::did_you_mean_help;
 
@@ -40,7 +42,7 @@ pub(super) fn check_expr(
         // `\pi`-style symbol literals are symbolic values by construction, never undefined names.
         prima_syntax::ast::ExprKind::Symbol(_) => {}
         prima_syntax::ast::ExprKind::Self_ => {
-            if ctx.fn_depth == 0 {
+            if ctx.in_method == 0 {
                 push_err_with_help(
                     src,
                     errors,
@@ -145,20 +147,76 @@ fn check_expr_children(
                 );
             } else {
                 check_expr(src, callee, ctx, errors, known);
+                if let ExprKind::Path { segments } = &callee.kind
+                    && segments.len() >= 2
+                {
+                    let class_key = segments[..segments.len() - 1]
+                        .iter()
+                        .map(|s| s.value.as_str())
+                        .collect::<Vec<_>>()
+                        .join("::");
+                    let member = &segments[segments.len() - 1];
+                    check_member_visibility(
+                        src,
+                        errors,
+                        ctx,
+                        &class_key,
+                        &member.value,
+                        member.span,
+                        MemberKind::Associated,
+                    );
+                }
             }
             for a in args {
                 check_expr(src, a, ctx, errors, known);
             }
         }
-        ExprKind::MethodCall { receiver, args, .. } => {
+        ExprKind::MethodCall {
+            receiver,
+            name,
+            args,
+        } => {
             check_expr(src, receiver, ctx, errors, known);
+            if let Some(class_key) = expr_class(receiver, ctx) {
+                check_member_visibility(
+                    src,
+                    errors,
+                    ctx,
+                    &class_key,
+                    &name.value,
+                    name.span,
+                    MemberKind::Method,
+                );
+            }
             for a in args {
                 check_expr(src, a, ctx, errors, known);
             }
         }
-        ExprKind::Field { receiver, .. } => check_expr(src, receiver, ctx, errors, known),
-        ExprKind::StructLiteral { fields, base, .. } => {
+        ExprKind::Field { receiver, name } => {
+            check_expr(src, receiver, ctx, errors, known);
+            if let Some(class_key) = expr_class(receiver, ctx) {
+                check_member_visibility(
+                    src,
+                    errors,
+                    ctx,
+                    &class_key,
+                    &name.value,
+                    name.span,
+                    MemberKind::Field,
+                );
+            }
+        }
+        ExprKind::StructLiteral { name, fields, base } => {
             for f in fields {
+                check_member_visibility(
+                    src,
+                    errors,
+                    ctx,
+                    &name.value,
+                    &f.name.value,
+                    f.name.span,
+                    MemberKind::Field,
+                );
                 if let Some(v) = &f.value {
                     check_expr(src, v, ctx, errors, known);
                 }
@@ -248,4 +306,96 @@ fn check_expr_children(
             }
         }
     }
+}
+
+/// Which kind of class member is being accessed, for visibility diagnostics.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MemberKind {
+    Field,
+    Method,
+    Associated,
+}
+
+/// Statically evident class of an expression (`v` of bound class type, `self`, struct literal,
+/// or an associated call `T::new(...)`).
+fn expr_class(e: &Expr, ctx: &NameCtx) -> Option<String> {
+    match &e.kind {
+        ExprKind::Path { segments } if segments.len() == 1 => ctx.lookup_type(&segments[0].value),
+        ExprKind::Self_ => ctx.in_method_class.last().cloned(),
+        ExprKind::StructLiteral { name, .. } => Some(name.value.clone()),
+        ExprKind::Call { callee, .. } => {
+            if let ExprKind::Path { segments } = &callee.kind
+                && segments.len() >= 2
+            {
+                let key = segments[..segments.len() - 1]
+                    .iter()
+                    .map(|s| s.value.as_str())
+                    .collect::<Vec<_>>()
+                    .join("::");
+                if key == "Self" {
+                    return ctx.in_method_class.last().cloned();
+                }
+                Some(key)
+            } else {
+                None
+            }
+        }
+        ExprKind::MethodCall { receiver, .. } => {
+            // Chained methods on a user class usually return `Self` for fluent APIs; leave unknown
+            // to runtime checks rather than guessing.
+            let _ = receiver;
+            None
+        }
+        _ => None,
+    }
+}
+
+fn check_member_visibility(
+    src: &str,
+    errors: &mut Vec<TypeError>,
+    ctx: &NameCtx,
+    class_key: &str,
+    member: &str,
+    span: prima_syntax::Span,
+    kind: MemberKind,
+) {
+    let Some(summary) = ctx.classes.get(class_key) else {
+        return;
+    };
+    let vis = match kind {
+        MemberKind::Field => summary.fields.get(member).copied(),
+        MemberKind::Method | MemberKind::Associated => summary.methods.get(member).map(|m| m.vis),
+    };
+    let Some(vis) = vis else { return };
+    if vis == Visibility::Public {
+        return;
+    }
+    let class_simple = class_key.rsplit("::").next().unwrap_or(class_key);
+    let allowed = match vis {
+        Visibility::Public => true,
+        Visibility::Module => summary.module == ctx.current_module,
+        Visibility::Private => ctx
+            .in_method_class
+            .last()
+            .is_some_and(|c| c == class_simple),
+    };
+    if allowed {
+        return;
+    }
+    let what = match kind {
+        MemberKind::Field => format!("field `{member}` of `{class_simple}`"),
+        MemberKind::Method | MemberKind::Associated => {
+            format!("`{member}` of `{class_simple}`")
+        }
+    };
+    let detail = if vis == Visibility::Module {
+        format!("{what} is `pub(mod)` and not accessible from this module")
+    } else {
+        format!("{what} is private")
+    };
+    let help = match kind {
+        MemberKind::Field => format!("mark `{member}` as `pub` in `{class_simple}` to access it"),
+        _ => format!("mark `{member}` as `pub` in `{class_simple}` to call it"),
+    };
+    push_err_with_help(src, errors, span, "E0032", detail, None, Some(help));
 }

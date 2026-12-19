@@ -79,6 +79,10 @@ pub enum Op {
     /// `slots[slot] += imm` in place (no stack traffic): `Small` checked addition, widening
     /// through the `Number` tower on overflow (spec §6.1). Emitted for `x += <small literal>`.
     AddImmLocal { slot: Reg, imm: i64 },
+    /// Validate and normalize the two loop bound slots of a `for` range loop (spec §14): both
+    /// must be exact integers (`Number::as_i64`), otherwise the same type error as the AST path;
+    /// on success both become `Small(i64)` so loop arithmetic stays integral.
+    NormalizeLoopBounds { lo: Reg, hi: Reg },
     /// `slots[slot] = slots[slot] + <popped rhs>` (no push-back): the fused form of
     /// `x = x + expr` for a local target (spec §12.2).
     AddToSlot(Reg),
@@ -311,8 +315,11 @@ pub struct Chunk {
     /// at the call site (the AST path reports the authoritative error). Root chunks carry `0`.
     pub arity: u16,
     pub upvalues: Vec<Upvalue>,
-    /// Source line per instruction (offset-indexed), for diagnostics.
+    /// Source start offset per instruction (offset-indexed), for diagnostics.
     pub lines: Vec<u32>,
+    /// Source end offset per instruction, parallel to `lines` (equal to the start for ops emitted
+    /// without an explicit full span).
+    pub span_ends: Vec<u32>,
     /// Per-`CallName`-site resolved-callee cache (spec §19.5), indexed by the instruction's name
     /// constant index, each entry `(epoch, callee)`. Interior-mutable: resolved lazily on first
     /// execution and invalidated by epoch changes. Only builtin/program-function callees are
@@ -336,6 +343,7 @@ impl Chunk {
             arity: 0,
             upvalues: Vec::new(),
             lines: Vec::new(),
+            span_ends: Vec::new(),
             callee_cache: RefCell::new(Vec::new()),
             index_specs: Vec::new(),
             fallback_stmts: Vec::new(),
@@ -356,10 +364,18 @@ impl Chunk {
         id
     }
 
-    /// Push an instruction, recording its source line.
+    /// Push an instruction, recording its source start offset.
     pub fn emit(&mut self, op: Op, line: u32) {
         self.code.push(op);
         self.lines.push(line);
+        self.span_ends.push(line);
+    }
+
+    /// Push an instruction with its full source span (for diagnostics).
+    pub fn emit_span(&mut self, op: Op, span: prima_syntax::Span) {
+        self.code.push(op);
+        self.lines.push(span.start);
+        self.span_ends.push(span.end);
     }
 
     /// Reserve the next constant-pool index, or fail when the pool would exceed the `Reg` (`u16`)

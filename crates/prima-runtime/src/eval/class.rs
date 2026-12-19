@@ -22,12 +22,22 @@ impl Evaluator {
         }
         let name = &segments[segments.len() - 1].value;
         if segments.len() == 1 {
-            self.class_defs.get(name).cloned()
+            // A bare class name resolves through the lexical scope chain (locally defined classes
+            // and `from ... import` bindings), with builtin core classes available globally.
+            if let Some(def) = env.borrow().get_class(name) {
+                return Some(def);
+            }
+            self.class_defs
+                .get(name)
+                .filter(|def| def.module.starts_with("core::"))
+                .cloned()
         } else {
+            // Qualified `mod::Class` resolves only through the imported module's exported items;
+            // never fall back to the global registry (that would bypass `pub` visibility).
             let ns = path_key(&segments[..segments.len() - 1]);
             match env.borrow().lookup_module_item(&ns, name) {
                 Some(NamespaceItem::Class(def)) => Some(def),
-                _ => self.class_defs.get(name).cloned(),
+                _ => None,
             }
         }
     }
@@ -72,6 +82,26 @@ impl Evaluator {
             }
         };
         let note = |e: RuntimeError| with_notes(e, method_note(method_name, &method), None);
+        if method.vis == Visibility::Private && !self.in_method_of(&def.name) {
+            let err = RuntimeError::CompileDiagnostic {
+                code: "E0032",
+                message: format!(
+                    "associated function `{}::{}` is private",
+                    def.name, method_name
+                ),
+            };
+            return Err(note(err));
+        }
+        if method.vis == Visibility::Module && self.current_module != def.module {
+            let err = RuntimeError::CompileDiagnostic {
+                code: "E0032",
+                message: format!(
+                    "associated function `{}::{}` is `pub(mod)` and not accessible from this module",
+                    def.name, method_name
+                ),
+            };
+            return Err(note(err));
+        }
         if method.params.iter().any(|p| p.is_self) {
             return Err(note(RuntimeError::MethodNeedsInstance {
                 class: def.name.clone(),
@@ -95,7 +125,12 @@ impl Evaluator {
         for (p, a) in method.params.iter().zip(args) {
             call_env.borrow_mut().set_value(&p.name.value, a);
         }
-        self.eval_block_tail(&call_env, body).map_err(note)
+        self.class_ctx_stack.push(def.name.clone());
+        let prev_module = std::mem::replace(&mut self.current_module, def.module.clone());
+        let result = self.eval_block_tail(&call_env, body);
+        self.current_module = prev_module;
+        self.class_ctx_stack.pop();
+        result.map_err(note)
     }
 
     /// Evaluate a method call `obj.method(args)` (spec §4.5), including the builtin `String` methods (spec §18.1).
@@ -340,45 +375,52 @@ impl Evaluator {
         // use `Op::Field`. The receiver stack/`self` value stays active for the whole VM run, so
         // private-field access and builtin-class `self` semantics match the AST path; a body outside
         // the compiled subset falls back to `eval_block_tail` below.
-        if self.current_config().vm {
-            let mut full = Vec::with_capacity(args.len() + 1);
-            full.push(receiver.clone());
-            full.extend(args.iter().cloned());
+        // The method body executes in its defining module for `pub(mod)` visibility (spec §15.2).
+        let prev_module = std::mem::replace(&mut self.current_module, method.module.clone());
+        let result = (|| {
+            if self.current_config().vm {
+                let mut full = Vec::with_capacity(args.len() + 1);
+                full.push(receiver.clone());
+                full.extend(args.iter().cloned());
+                if let Some(id) = instance_id {
+                    self.self_stack.push(id);
+                } else {
+                    self.self_values.push(receiver.clone());
+                }
+                let outcome =
+                    self.try_vm_single(&method.params, body, &method.env, &method.vm, full);
+                if instance_id.is_some() {
+                    self.self_stack.pop();
+                } else {
+                    self.self_values.pop();
+                }
+                if let crate::vm::exec::VmOutcome::Hit(v) = outcome? {
+                    return Ok(v);
+                }
+            }
             if let Some(id) = instance_id {
                 self.self_stack.push(id);
             } else {
+                // Builtin-class receiver (`Value::String`/`Array`/...): expose it as `self` in the body.
                 self.self_values.push(receiver.clone());
             }
-            let outcome = self.try_vm_single(&method.params, body, &method.env, &method.vm, full);
+            let call_env = Env::child(&method.env);
+            {
+                let mut e = call_env.borrow_mut();
+                e.set_value(&self_param.name.value, receiver.clone());
+                for (p, a) in method.params.iter().skip(1).zip(args) {
+                    e.set_value(&p.name.value, a);
+                }
+            }
+            let result = self.eval_block_tail(&call_env, body);
             if instance_id.is_some() {
                 self.self_stack.pop();
             } else {
                 self.self_values.pop();
             }
-            if let crate::vm::exec::VmOutcome::Hit(v) = outcome? {
-                return Ok(v);
-            }
-        }
-        if let Some(id) = instance_id {
-            self.self_stack.push(id);
-        } else {
-            // Builtin-class receiver (`Value::String`/`Array`/...): expose it as `self` in the body.
-            self.self_values.push(receiver.clone());
-        }
-        let call_env = Env::child(&method.env);
-        {
-            let mut e = call_env.borrow_mut();
-            e.set_value(&self_param.name.value, receiver.clone());
-            for (p, a) in method.params.iter().skip(1).zip(args) {
-                e.set_value(&p.name.value, a);
-            }
-        }
-        let result = self.eval_block_tail(&call_env, body);
-        if instance_id.is_some() {
-            self.self_stack.pop();
-        } else {
-            self.self_values.pop();
-        }
+            result
+        })();
+        self.current_module = prev_module;
         result
     }
 
@@ -389,6 +431,7 @@ impl Evaluator {
             .and_then(|id| self.instances.get(id))
             .map(|i| i.class == class)
             .unwrap_or(false)
+            || self.class_ctx_stack.last().is_some_and(|c| c == class)
     }
 
     /// Whether a field is accessible from the current context (spec §15.2): private fields are readable
@@ -436,10 +479,13 @@ impl Evaluator {
                             name: name.to_string(),
                         })?;
                 if !self.field_accessible(&def, &field) {
-                    return crate::error::type_err(format!(
-                        "field `{}` of `{}` is not accessible here",
-                        name, def.name
-                    ));
+                    return Err(RuntimeError::CompileDiagnostic {
+                        code: "E0032",
+                        message: format!(
+                            "field `{}` of `{}` is not accessible from this context",
+                            name, def.name
+                        ),
+                    });
                 }
                 inst.fields
                     .get(name)
@@ -463,15 +509,15 @@ impl Evaluator {
         fields: &[FieldValue],
         base: Option<&Expr>,
     ) -> Result<Value, RuntimeError> {
-        let def = self.class_defs.get(&name.value).cloned().ok_or_else(|| {
-            RuntimeError::UnknownClass {
+        let def = self
+            .resolve_class(env, std::slice::from_ref(name))
+            .ok_or_else(|| RuntimeError::UnknownClass {
                 name: name.value.clone(),
-            }
-        })?;
+            })?;
         let mut provided: HashSet<String> = HashSet::new();
         let mut out_fields: HashMap<String, Value> = HashMap::new();
         for fv in fields {
-            if !def.fields.contains_key(&fv.name.value) {
+            let Some(field_def) = def.fields.get(&fv.name.value) else {
                 let err = RuntimeError::CompileDiagnostic {
                     code: "E0060",
                     message: format!(
@@ -484,6 +530,15 @@ impl Evaluator {
                 return Err(match help {
                     Some(h) => err.with_help(h),
                     None => err,
+                });
+            };
+            if !self.field_accessible(&def, field_def) {
+                return Err(RuntimeError::CompileDiagnostic {
+                    code: "E0032",
+                    message: format!(
+                        "field `{}` of `{}` is not accessible from this context",
+                        fv.name.value, name.value
+                    ),
                 });
             }
             let v = match &fv.value {
@@ -569,10 +624,12 @@ impl Evaluator {
         members: &[prima_syntax::ast::ClassMember],
         docs: Option<&DocComment>,
         env: &EnvRef,
+        vis: Visibility,
     ) -> Result<ClassDef, RuntimeError> {
         let mut def = ClassDef {
             name: name.value.clone(),
             module: self.current_module.clone(),
+            vis,
             fields: HashMap::new(),
             methods: HashMap::new(),
             docs: docs.cloned(),
@@ -638,6 +695,7 @@ impl Evaluator {
                     def.methods.insert(
                         mname.value.clone(),
                         MethodDef {
+                            module: def.module.clone(),
                             params: params.clone(),
                             ret: ret.clone(),
                             body: body.clone(),
@@ -692,7 +750,13 @@ impl Evaluator {
                 } = stmt
                     && name.value == class
                 {
-                    let def = self.build_class_def(name, members, docs.as_ref(), &env)?;
+                    let def = self.build_class_def(
+                        name,
+                        members,
+                        docs.as_ref(),
+                        &env,
+                        Visibility::Public,
+                    )?;
                     self.register_class(def);
                 }
             }

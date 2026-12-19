@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-19
+
+### Added
+
+- `for` and `parfor` now accept any iterable source (`Array`, `Tuple`, `Dict` keys, `Set`, `String`
+  characters) and destructuring loop bindings such as `for (k, v) in d.items()` (spec §11.7/§14).
+- The standard sample set includes an iterable-loop example.
+
+### Changed
+
+- `pub(mod)` is preserved on top-level items and class members: only `pub` items are exported,
+  `pub(mod)` stays usable within the defining module, and visibility violations report `E0032`
+  from both `prima check` and evaluation (struct literals and class patterns included).
+- `self`/`Self` outside a class method/body report `E0062` across the checker and runtime.
+- Automatic MFn JIT compilation is limited to pure arithmetic bodies with integer constant powers,
+  so symbolic `sin`/`exp`/`ln` results are no longer collapsed to `F64` after warmup (spec §19.2).
+- `did you mean` suggestions are selected deterministically (edit distance, then lexicographic name).
+
+### Fixed
+
+- Fused F64 loop comparisons with `NaN` now report `R0009` instead of silently treating the
+  comparison as false (spec §6.2/§14).
+- VM range loops validate and normalize dynamic bounds (fractional `F64` bounds are rejected with
+  the same error as the AST; integral `F64` bounds produce an integer loop variable).
+- VM instructions record full source spans and attach them at operation boundaries, so index,
+  dict, and conversion errors point inside the function instead of at the call site.
+- The closed-form summation optimization no longer applies to floating-point accumulators, keeping
+  F64 accumulation bit-identical to the sequential loop.
+
 ## [0.7.4] - 2026-12-12
 
 ### Added

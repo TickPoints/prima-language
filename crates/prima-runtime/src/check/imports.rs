@@ -14,7 +14,9 @@ use std::fs;
 use std::path::Path;
 
 use prima_core::suggest::did_you_mean_help;
-use prima_syntax::ast::{ImportItem, ImportKind, Pattern, Program, Stmt};
+use prima_syntax::ast::{
+    ClassMemberKind, ImportItem, ImportKind, Pattern, Program, Stmt, Visibility,
+};
 use prima_syntax::parse;
 
 use super::TypeError;
@@ -28,6 +30,22 @@ use crate::module::{Resolution, resolve_import};
 pub(crate) struct ModuleExports {
     pub public: HashSet<String>,
     pub all: HashSet<String>,
+    /// Class declarations of the module (including private ones), for static visibility checks
+    /// on fields/methods/associated functions (spec §15.2).
+    pub classes: HashMap<String, ClassSummary>,
+}
+
+/// Static summary of one class declaration: module, visibility, and member visibility.
+#[derive(Debug, Clone)]
+pub(crate) struct ClassSummary {
+    pub module: String,
+    pub fields: HashMap<String, Visibility>,
+    pub methods: HashMap<String, MethodSummary>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MethodSummary {
+    pub vis: Visibility,
 }
 
 impl ModuleExports {
@@ -76,7 +94,7 @@ pub(crate) fn check_imports(
                 );
                 continue;
             }
-            Resolution::File(path) => match read_module(&path) {
+            Resolution::File(path) => match read_module(&path, &key) {
                 Some(exports) => exports,
                 // A dependency that fails to parse is reported when it is checked on its own;
                 // skip it here so one broken file does not cascade into every importer.
@@ -84,7 +102,7 @@ pub(crate) fn check_imports(
             },
             Resolution::Embedded { .. } => match crate::stdlib::get_module_source(&key) {
                 Some(source) => match parse(source) {
-                    Ok(program) => collect_exports(&program),
+                    Ok(program) => collect_exports_in(&program, &key),
                     Err(_) => continue,
                 },
                 None => continue,
@@ -149,31 +167,68 @@ pub(crate) fn check_imports(
 }
 
 /// Read and parse one module file into its item sets; `None` when it cannot be read or parsed.
-fn read_module(path: &Path) -> Option<ModuleExports> {
+fn read_module(path: &Path, module: &str) -> Option<ModuleExports> {
     let source = fs::read_to_string(path).ok()?;
     let program = parse(&source).ok()?;
-    Some(collect_exports(&program))
+    Some(collect_exports_in(&program, module))
 }
 
-/// Collect declared top-level item names and the `pub` subset (spec §15.2).
-pub(crate) fn collect_exports(program: &Program) -> ModuleExports {
+/// Collect exports with the owning module path recorded on class summaries.
+pub(crate) fn collect_exports_in(program: &Program, module: &str) -> ModuleExports {
     let mut exports = ModuleExports::default();
     for stmt in &program.stmts {
         match stmt {
-            Stmt::Pub(inner) => {
+            Stmt::Pub { vis, inner } => {
                 for name in item_names(inner) {
-                    exports.public.insert(name.clone());
+                    // Only `pub` is exported across modules; `pub(mod)` stays module-local.
+                    if *vis == Visibility::Public {
+                        exports.public.insert(name.clone());
+                    }
                     exports.all.insert(name);
+                }
+                if let Stmt::ClassDef { name, members, .. } = inner.as_ref() {
+                    exports
+                        .classes
+                        .insert(name.value.clone(), class_summary(module, members));
                 }
             }
             other => {
                 for name in item_names(other) {
                     exports.all.insert(name);
                 }
+                if let Stmt::ClassDef { name, members, .. } = other {
+                    exports
+                        .classes
+                        .insert(name.value.clone(), class_summary(module, members));
+                }
             }
         }
     }
     exports
+}
+
+pub(crate) fn class_summary(
+    module: &str,
+    members: &[prima_syntax::ast::ClassMember],
+) -> ClassSummary {
+    let mut summary = ClassSummary {
+        module: module.to_string(),
+        fields: HashMap::new(),
+        methods: HashMap::new(),
+    };
+    for m in members {
+        match &m.kind {
+            ClassMemberKind::Field { name, .. } => {
+                summary.fields.insert(name.value.clone(), m.vis);
+            }
+            ClassMemberKind::Method { name, .. } => {
+                summary
+                    .methods
+                    .insert(name.value.clone(), MethodSummary { vis: m.vis });
+            }
+        }
+    }
+    summary
 }
 
 /// Names bound by one top-level item (`let` patterns may bind several).

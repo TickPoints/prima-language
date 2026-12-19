@@ -74,8 +74,9 @@ Program {
         },
     ],
     stmts: [
-        Pub(
-            FnDef {
+        Pub {
+            vis: Public,
+            inner: FnDef {
                 name: Spanned {
                     value: "add",
                     span: Span {
@@ -154,7 +155,7 @@ Program {
                     },
                 ),
             },
-        ),
+        },
         MathDef {
             name: Spanned {
                 value: "eye",

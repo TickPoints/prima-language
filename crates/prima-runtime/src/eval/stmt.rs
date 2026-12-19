@@ -76,6 +76,7 @@ impl Evaluator {
                     let f = Function::User {
                         params: params.clone(),
                         body: (**body).clone(),
+                        module: self.current_module.clone(),
                         env: Rc::clone(env),
                         parallel: false,
                         hot: Arc::new(HotState::new(false)),
@@ -88,6 +89,7 @@ impl Evaluator {
                 if pattern_is_refutable(pat) {
                     return crate::error::type_err("refutable pattern in `let`");
                 }
+                self.validate_pattern_visibility(pat)?;
                 let bindings = self
                     .match_pattern(env, &v, pat)
                     .ok_or_else(|| RuntimeError::Type("refutable pattern in `let`".into()))?;
@@ -114,6 +116,7 @@ impl Evaluator {
                 let f = Function::User {
                     params: params.clone(),
                     body: body.clone(),
+                    module: self.current_module.clone(),
                     env: Rc::clone(env),
                     parallel,
                     hot: Arc::new(HotState::new(force)),
@@ -147,6 +150,7 @@ impl Evaluator {
                         params: params.clone(),
                         ret: ret.clone(),
                         body: body.clone(),
+                        module: self.current_module.clone(),
                         env: Rc::clone(env),
                         vm: Rc::new(std::sync::OnceLock::new()),
                         jit: Rc::new(std::sync::OnceLock::new()),
@@ -161,8 +165,10 @@ impl Evaluator {
                 docs,
                 ..
             } => {
-                let def = self.build_class_def(name, members, docs.as_ref(), env)?;
-                self.register_class(def);
+                let def =
+                    self.build_class_def(name, members, docs.as_ref(), env, Visibility::Private)?;
+                self.register_class(def.clone());
+                env.borrow_mut().set_class(&def.name.clone(), def);
                 Ok(Flow::Continue)
             }
             Stmt::Impl {
@@ -178,6 +184,7 @@ impl Evaluator {
                             params, ret, body, ..
                         } => {
                             let def = MethodDef {
+                                module: self.current_module.clone(),
                                 params: params.clone(),
                                 ret: ret.clone(),
                                 body: Some(body.clone()),
@@ -199,6 +206,7 @@ impl Evaluator {
                                 span: body.span,
                             };
                             let def = MethodDef {
+                                module: self.current_module.clone(),
                                 params: params.clone(),
                                 ret: ret.clone(),
                                 body: Some(block),
@@ -461,6 +469,7 @@ impl Evaluator {
                 ..
             } => {
                 let v = self.eval_expr(env, value)?;
+                self.validate_pattern_visibility(pat)?;
                 if let Some(bindings) = self.match_pattern(env, &v, pat) {
                     let scope = Env::child(env);
                     for (name, val) in bindings {
@@ -492,6 +501,7 @@ impl Evaluator {
                 loop {
                     self.check_cancelled()?;
                     let v = self.eval_expr(env, value)?;
+                    self.validate_pattern_visibility(pat)?;
                     let Some(bindings) = self.match_pattern(env, &v, pat) else {
                         break;
                     };
@@ -512,45 +522,71 @@ impl Evaluator {
                 Ok(Flow::Continue)
             }
             Stmt::For {
-                var,
-                range,
-                step,
-                body,
-                ..
+                pat, iter, body, ..
             } => {
-                // Loop formula optimization (spec §10/§19.1): closed form for the arithmetic series `for i in 0..n`/`1..n { acc += i }`.
-                // Gated at `opt_level >= O1` (spec §10.2); `loop_optimization := false` disables it at any tier (spec §10.2).
-                if step.is_none()
-                    && self.current_config().loop_optimization
-                    && self.current_config().opt_level >= OptLevel::O1
-                    && let Some(()) = self.try_arithmetic_sum(env, var, range, body)?
-                {
-                    return Ok(Flow::Continue);
-                }
-                let start = self.eval_to_i64(env, &range.0)?;
-                let end = self.eval_to_i64(env, &range.1)?;
-                let step_v = match step {
-                    Some(s) => self.eval_to_i64(env, s)?,
-                    None => 1,
-                };
-                let mut i = start;
-                while if step_v > 0 { i < end } else { i > end } {
-                    // Cancellation (host interruption) at the loop back-edge (spec §16).
-                    self.check_cancelled()?;
-                    let scope = Env::child(env);
-                    scope
-                        .borrow_mut()
-                        .set_value(&var.value, Value::Number(Number::from(i)));
-                    if let flow @ Flow::Return(_) = self.eval_block_stmts(&scope, body)? {
-                        return Ok(flow);
+                match iter {
+                    ForIter::Range { start, end, step } => {
+                        // Loop formula optimization (spec §10/§19.1): closed form for the arithmetic series `for i in 0..n`/`1..n { acc += i }`.
+                        // Gated at `opt_level >= O1` (spec §10.2); `loop_optimization := false` disables it at any tier (spec §10.2).
+                        if let Pattern::Binding(var) = pat
+                            && step.is_none()
+                            && self.current_config().loop_optimization
+                            && self.current_config().opt_level >= OptLevel::O1
+                            && let Some(()) = self.try_arithmetic_sum(
+                                env,
+                                var,
+                                &(start.clone(), end.clone()),
+                                body,
+                            )?
+                        {
+                            return Ok(Flow::Continue);
+                        }
+                        let lo = self.eval_to_i64(env, start)?;
+                        let hi = self.eval_to_i64(env, end)?;
+                        let step_v = match step {
+                            Some(s) => self.eval_to_i64(env, s)?,
+                            None => 1,
+                        };
+                        let mut i = lo;
+                        while if step_v > 0 { i < hi } else { i > hi } {
+                            // Cancellation (host interruption) at the loop back-edge (spec §16).
+                            self.check_cancelled()?;
+                            let scope = Env::child(env);
+                            self.bind_loop_pattern(
+                                &scope,
+                                pat,
+                                Value::Number(Number::from(i)),
+                                "for",
+                            )?;
+                            if let flow @ Flow::Return(_) = self.eval_block_stmts(&scope, body)? {
+                                return Ok(flow);
+                            }
+                            // Checked step (spec §16.1 R0001): an overflowing loop index is an error, not
+                            // a silent wraparound.
+                            i = i.checked_add(step_v).ok_or_else(|| {
+                                RuntimeError::Overflow(format!(
+                                    "for-loop index overflow: {i} + {step_v}"
+                                ))
+                            })?;
+                        }
+                        Ok(Flow::Continue)
                     }
-                    // Checked step (spec §16.1 R0001): an overflowing loop index is an error, not
-                    // a silent wraparound.
-                    i = i.checked_add(step_v).ok_or_else(|| {
-                        RuntimeError::Overflow(format!("for-loop index overflow: {i} + {step_v}"))
-                    })?;
+                    ForIter::Iterable(src) => {
+                        // Unified iteration protocol (spec §11.7): the source is evaluated once in the
+                        // enclosing scope, before the loop binding exists.
+                        let value = self.eval_expr(env, src)?;
+                        let items = self.iter_values(&value)?;
+                        for item in items {
+                            self.check_cancelled()?;
+                            let scope = Env::child(env);
+                            self.bind_loop_pattern(&scope, pat, item, "for")?;
+                            if let flow @ Flow::Return(_) = self.eval_block_stmts(&scope, body)? {
+                                return Ok(flow);
+                            }
+                        }
+                        Ok(Flow::Continue)
+                    }
                 }
-                Ok(Flow::Continue)
             }
             Stmt::Return { value, .. } => {
                 let v = match value {
@@ -567,15 +603,38 @@ impl Evaluator {
                 self.config.pop();
                 r
             }
-            Stmt::Pub(inner) => self.eval_stmt(env, inner),
+            Stmt::Pub { inner, .. } => self.eval_stmt(env, inner),
             Stmt::ParFor {
-                var,
-                range,
-                step,
-                body,
-                ..
-            } => self.eval_parfor(env, var, range, step, body),
+                pat, iter, body, ..
+            } => self.eval_parfor(env, pat, iter, body),
         }
+    }
+
+    /// Bind a loop variable pattern in a per-iteration scope (spec §4.4/§12.2). Only irrefutable
+    /// patterns are accepted, matching `let`.
+    pub(crate) fn bind_loop_pattern(
+        &mut self,
+        scope: &EnvRef,
+        pat: &Pattern,
+        value: Value,
+        what: &str,
+    ) -> Result<(), RuntimeError> {
+        if let Pattern::Binding(name) = pat {
+            scope.borrow_mut().set_value(&name.value, value);
+            return Ok(());
+        }
+        self.validate_pattern_visibility(pat)?;
+        if pattern_is_refutable(pat) {
+            return crate::error::type_err(format!("refutable pattern in `{what}` loop"));
+        }
+        let bindings = self
+            .match_pattern(scope, &value, pat)
+            .ok_or_else(|| RuntimeError::Type(format!("refutable pattern in `{what}` loop")))?;
+        let mut e = scope.borrow_mut();
+        for (name, val) in bindings {
+            e.set_value(&name, val);
+        }
+        Ok(())
     }
 
     /// Write a collection value back to its binding along the shared chain (spec §12.2 shadowing),
@@ -634,19 +693,78 @@ impl Evaluator {
     pub(crate) fn eval_parfor(
         &mut self,
         env: &EnvRef,
-        var: &Spanned<String>,
-        range: &(Expr, Expr),
-        step: &Option<Expr>,
+        pat: &Pattern,
+        iter: &ForIter,
         body: &Block,
     ) -> Result<Flow, RuntimeError> {
-        let start = self.eval_to_i64(env, &range.0)?;
-        let end = self.eval_to_i64(env, &range.1)?;
-        let step_v = match step {
-            Some(s) => self.eval_to_i64(env, s)?,
-            None => 1,
+        // Materialize the iteration sequence (spec §11.7/§17.2): range bounds are evaluated once in
+        // the enclosing scope; an iterable source is evaluated once via the iteration protocol.
+        let items: Vec<Value> = match iter {
+            ForIter::Range { start, end, step } => {
+                let start = self.eval_to_i64(env, start)?;
+                let end = self.eval_to_i64(env, end)?;
+                let step_v = match step {
+                    Some(s) => self.eval_to_i64(env, s)?,
+                    None => 1,
+                };
+                if step_v == 0 {
+                    return crate::error::type_err("parfor step cannot be zero");
+                }
+                // Iteration count (closed form, same sequence as the sequential `for` loop, spec §17.2).
+                // Computed in `i128`: `end - start` can overflow i64, and the count must never wrap or
+                // become negative (spec §16.1 R0001).
+                let n_i128: i128 = if step_v > 0 {
+                    if start >= end {
+                        0
+                    } else {
+                        ((end as i128 - start as i128 - 1) / step_v as i128) + 1
+                    }
+                } else if start <= end {
+                    0
+                } else {
+                    ((start as i128 - end as i128 - 1) / -(step_v as i128)) + 1
+                };
+                // Resource limit (OOM guard): `parfor` eagerly materializes the index sequence before
+                // the rayon dispatch; a runaway count must fail here instead of exhausting memory.
+                if n_i128 > MAX_RANGE_ELEMS {
+                    return Err(RuntimeError::Overflow(format!(
+                        "parfor materializes {n_i128} iterations, exceeding the {MAX_RANGE_ELEMS} iteration limit"
+                    )));
+                }
+                let n = i64::try_from(n_i128).map_err(|_| {
+                    RuntimeError::Overflow("parfor iteration count overflows".into())
+                })?;
+                let n_usize = usize::try_from(n).map_err(|_| {
+                    RuntimeError::Overflow("parfor iteration count overflows".into())
+                })?;
+                let mut indices = Vec::with_capacity(n_usize);
+                if step_v > 0 {
+                    let mut i = start;
+                    while i < end {
+                        indices.push(Value::Number(Number::from(i)));
+                        i = i.checked_add(step_v).ok_or_else(|| {
+                            RuntimeError::Overflow(format!("parfor index overflow: {i} + {step_v}"))
+                        })?;
+                    }
+                } else {
+                    let mut i = start;
+                    while i > end {
+                        indices.push(Value::Number(Number::from(i)));
+                        i = i.checked_add(step_v).ok_or_else(|| {
+                            RuntimeError::Overflow(format!("parfor index overflow: {i} + {step_v}"))
+                        })?;
+                    }
+                }
+                indices
+            }
+            ForIter::Iterable(src) => {
+                let v = self.eval_expr(env, src)?;
+                self.iter_values(&v)?
+            }
         };
-        if step_v == 0 {
-            return crate::error::type_err("parfor step cannot be zero");
+        self.validate_pattern_visibility(pat)?;
+        if !matches!(pat, Pattern::Binding(_)) && pattern_is_refutable(pat) {
+            return crate::error::type_err("refutable pattern in `parfor` loop");
         }
         let steps = check_parfor_body(body)?;
         for s in &steps {
@@ -660,13 +778,12 @@ impl Evaluator {
             }
         }
         let cfg = self.current_config().clone();
-        let var_name = var.value.clone();
 
         // Snapshot the arrays being written (spec §17.2): read once, write back once. The shared
         // array handles are cloned (O(1)) and read-only on the rayon threads.
         let mut arrays: HashMap<String, ArrayVal> = HashMap::new();
         let mut read_names: HashSet<String> = HashSet::new();
-        read_names.insert(var_name.clone());
+        collect_loop_pattern_names(pat, &mut read_names);
         for s in &steps {
             match s {
                 ParforStep::Assign(w) => {
@@ -691,65 +808,18 @@ impl Evaluator {
         }
         let arrays_ro = arrays.clone();
 
-        // Iteration count (closed form, same sequence as the sequential `for` loop, spec §17.2).
-        // Computed in `i128`: `end - start` can overflow i64, and the count must never wrap or
-        // become negative (spec §16.1 R0001).
-        let n_i128: i128 = if step_v > 0 {
-            if start >= end {
-                0
-            } else {
-                ((end as i128 - start as i128 - 1) / step_v as i128) + 1
-            }
-        } else if start <= end {
-            0
-        } else {
-            ((start as i128 - end as i128 - 1) / -(step_v as i128)) + 1
-        };
-        // Resource limit (OOM guard): `parfor` eagerly materializes the index sequence before the
-        // rayon dispatch; a runaway count must fail here instead of exhausting memory.
-        if n_i128 > MAX_RANGE_ELEMS {
-            return Err(RuntimeError::Overflow(format!(
-                "parfor materializes {n_i128} iterations, exceeding the {MAX_RANGE_ELEMS} iteration limit"
-            )));
-        }
-        let n = i64::try_from(n_i128)
-            .map_err(|_| RuntimeError::Overflow("parfor iteration count overflows".into()))?;
-
-        // Materialize the loop-index sequence, then process it in rayon chunks so each task evaluator
-        // (and its read-only array bindings) is created once per thread rather than once per element.
-        let n_usize = usize::try_from(n)
-            .map_err(|_| RuntimeError::Overflow("parfor iteration count overflows".into()))?;
-        let mut indices = Vec::with_capacity(n_usize);
-        if step_v > 0 {
-            let mut i = start;
-            while i < end {
-                indices.push(i);
-                i = i.checked_add(step_v).ok_or_else(|| {
-                    RuntimeError::Overflow(format!("parfor index overflow: {i} + {step_v}"))
-                })?;
-            }
-        } else {
-            let mut i = start;
-            while i > end {
-                indices.push(i);
-                i = i.checked_add(step_v).ok_or_else(|| {
-                    RuntimeError::Overflow(format!("parfor index overflow: {i} + {step_v}"))
-                })?;
-            }
-        }
-
         let steps_owned = steps.clone();
         let arrays_ro_c = arrays_ro.clone();
         // Cancellation (host interruption): check before the rayon dispatch so an already-cancelled
         // run never starts the parallel work.
         self.check_cancelled()?;
-        let chunk = (indices.len().max(1) / rayon::current_num_threads().max(1)).max(1);
+        let chunk = (items.len().max(1) / rayon::current_num_threads().max(1)).max(1);
         // Pre-resolve the read-only outer values so task threads never touch the (non-`Send`) env chain.
         let outer_reads: HashMap<String, Value> = read_names
             .iter()
             .filter_map(|name| env.borrow().get_value(name).map(|v| (name.clone(), v)))
             .collect();
-        let writes: Vec<Result<ParforWriteVec, RuntimeError>> = indices
+        let writes: Vec<Result<ParforWriteVec, RuntimeError>> = items
             .par_chunks(chunk)
             .map(|chunk| {
                 // Mark this rayon thread as a `parfor` task (spec §17.2): JIT fallback execution
@@ -764,14 +834,12 @@ impl Evaluator {
                     call_env.borrow_mut().set_value(name, v.clone());
                 }
                 let mut out: Vec<(String, usize, Value)> = Vec::new();
-                for &i in chunk {
+                for item in chunk {
                     // Cancellation is checked per index so a long `parfor` stops promptly.
                     if Evaluator::is_cancelled() {
                         return Err(RuntimeError::Interrupted);
                     }
-                    call_env
-                        .borrow_mut()
-                        .set_value(&var_name, Value::Number(Number::from(i)));
+                    ev.bind_loop_pattern(&call_env, pat, item.clone(), "parfor")?;
                     for s in &steps_owned {
                         match s {
                             ParforStep::Eval(e) => {
@@ -921,6 +989,16 @@ impl Evaluator {
         let Some(prev) = env.borrow().get_value(&acc) else {
             return Ok(None);
         };
+        // Exactness gate (spec §10.2): the closed form replaces per-iteration accumulation with one
+        // exact addition. Only exact numeric accumulators produce identical results; floating-point
+        // accumulation depends on the per-iteration rounding order.
+        let exact_accumulator = matches!(
+            &prev,
+            Value::Number(Number::Small(_) | Number::Integer(_) | Number::Rational(_))
+        );
+        if !exact_accumulator {
+            return Ok(None);
+        }
         let merged = self.eval_binary(
             BinOp::Add,
             prev,
@@ -931,5 +1009,35 @@ impl Evaluator {
             e.set_value(&acc, merged);
         }
         Ok(Some(()))
+    }
+}
+
+/// Every name a loop binding pattern introduces, so `parfor` task environments can bind them.
+fn collect_loop_pattern_names(pat: &Pattern, out: &mut HashSet<String>) {
+    match pat {
+        Pattern::Binding(name) => {
+            out.insert(name.value.clone());
+        }
+        Pattern::Tuple(pats, _) | Pattern::Array(pats, _) | Pattern::Or(pats) => {
+            for p in pats {
+                collect_loop_pattern_names(p, out);
+            }
+        }
+        Pattern::Struct { fields, .. } => {
+            for f in fields {
+                if let Some(p) = &f.pat {
+                    collect_loop_pattern_names(p, out);
+                } else {
+                    out.insert(f.name.value.clone());
+                }
+            }
+        }
+        Pattern::Variant { args, .. } => {
+            for p in args {
+                collect_loop_pattern_names(p, out);
+            }
+        }
+        Pattern::Group(inner) => collect_loop_pattern_names(inner, out),
+        Pattern::Wildcard(_) | Pattern::Literal(_) | Pattern::Range { .. } => {}
     }
 }

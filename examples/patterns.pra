@@ -52,8 +52,8 @@ println(try_parse("9").unwrap());
 
 // Struct pattern destructuring (spec §4.4).
 class Point {
-    x: Integer,
-    y: Integer,
+    pub x: Integer,
+    pub y: Integer,
     pub fn new(x, y) -> Self { Point { x, y } }
 }
 let p = Point::new(3, 4);

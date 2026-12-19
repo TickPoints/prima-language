@@ -7,13 +7,15 @@ use prima_syntax::ast::Spanned;
 
 use super::super::TypeError;
 use super::super::error::push_err_with_help;
-use super::super::imports::ModuleMap;
+use super::super::imports::{ClassSummary, ModuleMap};
 use super::root::{ROOT_NAMES, TYPE_NAMES};
 
 /// One lexical scope: `name → binding span` plus a manual "used" set; the used set is reset by the
 /// check walk until a binding is referenced.
 struct Scope {
     binds: Vec<(String, Span)>,
+    /// Statically known class types of local bindings (`let v = T { ... }`, annotations, `self`).
+    types: std::collections::HashMap<String, String>,
     /// Program declarations (`fn`/`class`/`const`/math def) recorded in this scope, for same-scope
     /// duplicate detection (spec §16.2 `E0041`). Seeded builtins and `let` bindings are excluded.
     defs: HashSet<String>,
@@ -24,6 +26,7 @@ impl Scope {
     fn new() -> Scope {
         Scope {
             binds: Vec::new(),
+            types: std::collections::HashMap::new(),
             defs: HashSet::new(),
             used: HashSet::new(),
         }
@@ -52,6 +55,14 @@ impl Scope {
 pub(super) struct NameCtx {
     scopes: Vec<Scope>,
     pub(super) fn_depth: usize,
+    /// Inside a class body/method (structurally): `Self` type and `self` are allowed (spec §15.2).
+    pub(super) in_method: usize,
+    /// Name of the class whose member body is being checked (private member access allowed).
+    pub(super) in_method_class: Vec<String>,
+    /// Current module path of the file being checked (entry/root module is `""`).
+    pub(super) current_module: String,
+    /// Visible classes by bare or qualified name, for static member visibility checks (`E0032`).
+    pub(super) classes: std::collections::HashMap<String, ClassSummary>,
     /// Imported module prefix → declared/public item names, for qualified-access checks (`E0032`).
     pub(super) modules: ModuleMap,
 }
@@ -65,6 +76,10 @@ impl NameCtx {
         NameCtx {
             scopes: vec![root],
             fn_depth: 0,
+            in_method: 0,
+            in_method_class: Vec::new(),
+            current_module: String::new(),
+            classes: std::collections::HashMap::new(),
             modules: ModuleMap::new(),
         }
     }
@@ -81,6 +96,21 @@ impl NameCtx {
         if let Some(s) = self.scopes.last_mut() {
             s.bind(name, span);
         }
+    }
+
+    /// Record the statically known class type of a local binding.
+    pub(super) fn bind_type(&mut self, name: &str, ty: &str) {
+        if let Some(s) = self.scopes.last_mut() {
+            s.types.insert(name.to_string(), ty.to_string());
+        }
+    }
+
+    /// Look up the statically known class type of a local binding along the scope chain.
+    pub(super) fn lookup_type(&self, name: &str) -> Option<String> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|s| s.types.get(name).cloned())
     }
 
     /// Define a program item in the current scope; `false` means a same-scope duplicate.

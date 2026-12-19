@@ -151,37 +151,45 @@ impl Parser {
     pub(crate) fn parse_for_stmt(&mut self, is_par: bool) -> Result<Stmt, SyntaxError> {
         let start = self.bump().span;
         self.skip_newlines();
-        let var = self.parse_ident("loop variable")?;
+        // Loop bindings accept the same irrefutable patterns as `let` (spec §4.4/§11.7),
+        // e.g. `for (k, v) in d.items() { ... }`.
+        let pat = self.parse_pattern()?;
         self.skip_newlines();
         self.expect(&TokenKind::KwIn, "`in`")?;
         self.skip_newlines();
-        let range_start = self.parse_expr()?;
-        self.expect(&TokenKind::DotDot, "`..`")?;
-        self.skip_newlines();
-        // Parse the range end with struct literals disabled so `for j in 0..n {` keeps `{` as the loop body (spec §14).
-        let range_end = self.parse_scrutinee()?;
-        let step = if self.eat(&TokenKind::KwStep).is_some() {
+        // Parse the source with struct literals disabled so `for x in xs {` keeps `{` as the loop
+        // body rather than a struct literal (spec §14). A following `..` selects the range form.
+        let first = self.parse_scrutinee()?;
+        let iter = if self.eat(&TokenKind::DotDot).is_some() {
             self.skip_newlines();
-            Some(self.parse_scrutinee()?)
+            let end = self.parse_scrutinee()?;
+            let step = if self.eat(&TokenKind::KwStep).is_some() {
+                self.skip_newlines();
+                Some(self.parse_scrutinee()?)
+            } else {
+                None
+            };
+            ForIter::Range {
+                start: first,
+                end,
+                step,
+            }
         } else {
-            None
+            ForIter::Iterable(first)
         };
         let body = self.parse_block()?;
-        let range = (range_start, range_end);
         let span = Span::merge(start, body.span);
         if is_par {
             Ok(Stmt::ParFor {
-                var,
-                range,
-                step,
+                pat,
+                iter,
                 body,
                 span,
             })
         } else {
             Ok(Stmt::For {
-                var,
-                range,
-                step,
+                pat,
+                iter,
                 body,
                 span,
             })
