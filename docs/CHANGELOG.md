@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.6] - 2026-12-19
+
 ### Changed
 
 - `Dict` and `Set` now share copy-on-write storage and mutating operations update the binding in

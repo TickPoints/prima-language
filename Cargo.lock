@@ -1484,7 +1484,7 @@ dependencies = [
 
 [[package]]
 name = "prima-core"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "dashmap",
  "num-bigint",
@@ -1496,7 +1496,7 @@ dependencies = [
 
 [[package]]
 name = "prima-jit"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -1508,7 +1508,7 @@ dependencies = [
 
 [[package]]
 name = "prima-language"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -1533,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "prima-runtime"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "num-bigint",
  "num-integer",
@@ -1549,7 +1549,7 @@ dependencies = [
 
 [[package]]
 name = "prima-stdlib"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "crossterm",
  "nalgebra",
@@ -1566,7 +1566,7 @@ dependencies = [
 
 [[package]]
 name = "prima-syntax"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "prima-core",
  "thiserror 2.0.21",
