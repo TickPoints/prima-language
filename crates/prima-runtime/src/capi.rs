@@ -37,7 +37,7 @@ pub fn collect_exports(program: &Program) -> Vec<CExtern> {
 
 fn collect_stmt_export(stmt: &Stmt, out: &mut Vec<CExtern>) {
     let inner = match stmt {
-        Stmt::Pub(inner) => inner.as_ref(),
+        Stmt::Pub { inner, .. } => inner.as_ref(),
         _ => return,
     };
     if let Stmt::FnDef {

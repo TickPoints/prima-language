@@ -204,7 +204,7 @@ fn stmt_span_of(stmt: &Stmt) -> Span {
         | Stmt::Return { span, .. }
         | Stmt::WithConfig { span, .. } => *span,
         Stmt::Expr(e) => e.span,
-        Stmt::Pub(inner) => stmt_span_of(inner),
+        Stmt::Pub { inner, .. } => stmt_span_of(inner),
     }
 }
 
@@ -498,7 +498,7 @@ mod tests {
             .next()
             .expect("expected a statement");
         match stmt {
-            Stmt::Pub(inner) => match *inner {
+            Stmt::Pub { inner, .. } => match *inner {
                 Stmt::FnDef {
                     name,
                     params,
@@ -560,7 +560,7 @@ mod tests {
         let p1 = crate::parse("@builtin(O2)\npub fn scale(a: Integer) -> Integer;")
             .expect("parse failed");
         let mut stmt = p1.stmts.into_iter().next().unwrap();
-        if let Stmt::Pub(inner) = stmt {
+        if let Stmt::Pub { inner, .. } = stmt {
             stmt = *inner;
         }
         let Stmt::FnDef {
@@ -575,7 +575,7 @@ mod tests {
         let p0 = crate::parse("@builtin\npub fn identity(a: Integer) -> Integer;")
             .expect("parse failed");
         let mut stmt0 = p0.stmts.into_iter().next().unwrap();
-        if let Stmt::Pub(inner) = stmt0 {
+        if let Stmt::Pub { inner, .. } = stmt0 {
             stmt0 = *inner;
         }
         let Stmt::FnDef { annotations, .. } = stmt0 else {
@@ -682,7 +682,7 @@ mod tests {
             .next()
             .expect("expected a statement")
         {
-            Stmt::Pub(inner) => match *inner {
+            Stmt::Pub { inner, .. } => match *inner {
                 Stmt::FnDef {
                     name,
                     annotations,

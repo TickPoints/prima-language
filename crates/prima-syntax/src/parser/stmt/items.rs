@@ -83,10 +83,12 @@ impl Parser {
                     docs,
                 })
             }
-            Stmt::Pub(inner) => self
-                .apply_annotations(*inner, anns)
-                .map(Box::new)
-                .map(Stmt::Pub),
+            Stmt::Pub { vis, inner } => {
+                self.apply_annotations(*inner, anns).map(|inner| Stmt::Pub {
+                    vis,
+                    inner: Box::new(inner),
+                })
+            }
             other => {
                 let span = stmt_span_of(&other);
                 Err(self.err(
@@ -561,8 +563,9 @@ impl Parser {
     ) -> Result<Stmt, SyntaxError> {
         let start = self.bump().span;
         self.skip_newlines();
-        // `pub(mod)` at statement level (spec §15.2): consumed and ignored for statements (visibility matters for class members).
-        if self.eat(&TokenKind::LParen).is_some() {
+        // `pub(mod)` at statement level (spec §15.2) is preserved as `Visibility::Module`: usable
+        // inside the defining module but not exported to importers.
+        let vis = if self.eat(&TokenKind::LParen).is_some() {
             self.skip_newlines();
             let m = self.parse_ident("`mod`")?;
             if m.value != "mod" {
@@ -571,7 +574,10 @@ impl Parser {
             self.skip_newlines();
             self.expect(&TokenKind::RParen, "`)`")?;
             self.skip_newlines();
-        }
+            Visibility::Module
+        } else {
+            Visibility::Public
+        };
         let inner = match self.peek().clone() {
             // `fn` folds in the outer statement-level annotations (e.g. `@builtin pub fn`) during
             // parsing, since the signature-only body and `::`-joined names depend on them (spec §18.4).
@@ -596,6 +602,9 @@ impl Parser {
             }
         };
         let _ = start;
-        Ok(Stmt::Pub(Box::new(inner)))
+        Ok(Stmt::Pub {
+            vis,
+            inner: Box::new(inner),
+        })
     }
 }

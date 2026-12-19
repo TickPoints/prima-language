@@ -13,6 +13,7 @@ use crate::eval::CORE_BUILTIN_NAMES;
 use prima_core::suggest::did_you_mean_help;
 use prima_syntax::ast::{
     Annotation, ClassMemberKind, Expr, ExprKind, ImplOp, MatchArm, Param, Spanned, Stmt, Type,
+    Visibility,
 };
 
 use super::Ctx;
@@ -259,7 +260,9 @@ pub(crate) fn collect_stmt_errors(
             collect_block_errors(src, body, errors, ctx, sigs);
         }
         Stmt::Expr(e) => collect_expr_errors(src, e, errors, ctx, sigs),
-        Stmt::Pub(inner) => collect_stmt_errors(src, inner, errors, ctx, true, sigs),
+        Stmt::Pub { vis, inner } => {
+            collect_stmt_errors(src, inner, errors, ctx, *vis == Visibility::Public, sigs)
+        }
     }
 }
 
@@ -467,7 +470,7 @@ fn check_op_overload(src: &str, op: ImplOp, members: &[Box<Stmt>], errors: &mut 
     for member in members {
         let (name, params) = match member.as_ref() {
             Stmt::FnDef { name, params, .. } | Stmt::MathDef { name, params, .. } => (name, params),
-            Stmt::Pub(inner) => match inner.as_ref() {
+            Stmt::Pub { inner, .. } => match inner.as_ref() {
                 Stmt::FnDef { name, params, .. } | Stmt::MathDef { name, params, .. } => {
                     (name, params)
                 }

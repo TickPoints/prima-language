@@ -266,6 +266,7 @@ impl Evaluator {
             Function::User {
                 params,
                 body,
+                module,
                 env: f_env,
                 hot,
                 ..
@@ -316,39 +317,48 @@ impl Evaluator {
                 for (p, a) in params.iter().zip(args) {
                     call_env.borrow_mut().set_value(&p.name.value, a);
                 }
-                self.eval_expr(&call_env, body)
+                let prev_module = std::mem::replace(&mut self.current_module, module.clone());
+                let result = self.eval_expr(&call_env, body);
+                self.current_module = prev_module;
+                result
             }
             Function::Host {
                 params,
                 ret: _,
                 body,
+                module,
                 env: f_env,
                 vm,
                 jit,
             } => {
-                // Whole-function JIT (spec §19.2, gated at `O2`): a pure numeric body is compiled
-                // to native code once and called directly. Tail-recursive bodies stay on the AST
-                // trampoline (constant stack space), and a JIT deopt (exact-arithmetic overflow or
-                // out-of-range index) re-runs the call on the interpreter.
-                let tco = self.current_config().opt_level >= OptLevel::O2
-                    && crate::opt::tail_call_of(body).is_some();
-                if !tco {
-                    match self.try_jit_call(params, body, jit, &args) {
-                        crate::jit_fn::JitOutcome::Hit(v) => return Ok(v),
-                        crate::jit_fn::JitOutcome::Deopt
-                        | crate::jit_fn::JitOutcome::Ineligible => {}
+                let prev_module = std::mem::replace(&mut self.current_module, module.clone());
+                let result = (|| {
+                    // Whole-function JIT (spec §19.2, gated at `O2`): a pure numeric body is compiled
+                    // to native code once and called directly. Tail-recursive bodies stay on the AST
+                    // trampoline (constant stack space), and a JIT deopt (exact-arithmetic overflow or
+                    // out-of-range index) re-runs the call on the interpreter.
+                    let tco = self.current_config().opt_level >= OptLevel::O2
+                        && crate::opt::tail_call_of(body).is_some();
+                    if !tco {
+                        match self.try_jit_call(params, body, jit, &args) {
+                            crate::jit_fn::JitOutcome::Hit(v) => return Ok(v),
+                            crate::jit_fn::JitOutcome::Deopt
+                            | crate::jit_fn::JitOutcome::Ineligible => {}
+                        }
                     }
-                }
-                // Bytecode VM fast path (spec §19.5, gated): when `vm` is enabled and the body is
-                // inside the compiled subset, run the chunk; otherwise fall back to the AST path.
-                if self.current_config().vm && !tco {
-                    match self.try_vm_single(params, body, f_env, vm, args.clone())? {
-                        crate::vm::exec::VmOutcome::Hit(v) => return Ok(v),
-                        crate::vm::exec::VmOutcome::Fallback => {}
+                    // Bytecode VM fast path (spec §19.5, gated): when `vm` is enabled and the body is
+                    // inside the compiled subset, run the chunk; otherwise fall back to the AST path.
+                    if self.current_config().vm && !tco {
+                        match self.try_vm_single(params, body, f_env, vm, args.clone())? {
+                            crate::vm::exec::VmOutcome::Hit(v) => return Ok(v),
+                            crate::vm::exec::VmOutcome::Fallback => {}
+                        }
                     }
-                }
-                self.path_stats.ast_calls += 1;
-                self.apply_host(params, body, f_env, args)
+                    self.path_stats.ast_calls += 1;
+                    self.apply_host(params, body, f_env, args)
+                })();
+                self.current_module = prev_module;
+                result
             }
             // A `@builtin(ON)` layered fn (spec §18.4): the Rust implementation is used when the
             // active `opt_level` is at least the declared tier and it is registered; otherwise the
@@ -356,6 +366,7 @@ impl Evaluator {
             Function::Layered {
                 params,
                 body,
+                module,
                 env: f_env,
                 native,
                 level,
@@ -375,7 +386,10 @@ impl Evaluator {
                     }
                 }
                 let tco = self.current_config().opt_level >= OptLevel::O2;
-                self.apply_host_tco(params, body, f_env, args, tco)
+                let prev_module = std::mem::replace(&mut self.current_module, module.clone());
+                let result = self.apply_host_tco(params, body, f_env, args, tco);
+                self.current_module = prev_module;
+                result
             }
         }
     }

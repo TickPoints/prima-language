@@ -58,7 +58,9 @@ pub(crate) fn build_signature_table(program: &Program) -> HashMap<String, Vec<Si
         let display_file = format!("{}.pra", module_key.replace("::", "/"));
         let mut sigs = Vec::new();
         for stmt in &parsed.stmts {
-            let Stmt::Pub(inner) = stmt else { continue };
+            let Stmt::Pub { inner, .. } = stmt else {
+                continue;
+            };
             let Stmt::FnDef {
                 name,
                 params,

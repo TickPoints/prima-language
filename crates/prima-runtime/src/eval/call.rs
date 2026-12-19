@@ -72,6 +72,17 @@ impl Evaluator {
                     }
                     return self.call_associated(&def, &method_seg[0].value, arg_values);
                 }
+                // A private (`pub(mod)`/unqualified) class accessed by a qualified path is `E0032`.
+                if class_segs.len() >= 2 {
+                    let ns = path_key(&class_segs[..class_segs.len() - 1]);
+                    let item = &class_segs[class_segs.len() - 1].value;
+                    if self.private_decl_visibility(env, &ns, item).is_some() {
+                        return Err(RuntimeError::CompileDiagnostic {
+                            code: "E0032",
+                            message: format!("`{item}` is private in module `{ns}`"),
+                        });
+                    }
+                }
             }
         }
         let mut arg_values = Vec::with_capacity(args.len());
@@ -88,6 +99,16 @@ impl Evaluator {
                     // `jit(...)` handle used as a callable (spec §19.2): dispatch through the registry.
                     return self.call_jit_function(id, arg_values);
                 } else {
+                    if segments.len() >= 2 {
+                        let ns = path_key(&segments[..segments.len() - 1]);
+                        let item = &segments[segments.len() - 1].value;
+                        if self.private_decl_visibility(env, &ns, item).is_some() {
+                            return Err(RuntimeError::CompileDiagnostic {
+                                code: "E0032",
+                                message: format!("`{item}` is private in module `{ns}`"),
+                            });
+                        }
+                    }
                     return Err(unknown_function_error(env, &path_key(segments)));
                 }
             }
@@ -372,6 +393,7 @@ impl Evaluator {
             ExprKind::Lambda { params, body } => Function::User {
                 params: params.clone(),
                 body: (**body).clone(),
+                module: self.current_module.clone(),
                 env: Rc::clone(env),
                 parallel: false,
                 hot: Arc::new(HotState::new(false)),

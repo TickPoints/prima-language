@@ -405,8 +405,9 @@ Program {
             },
             docs: None,
         },
-        Pub(
-            FnDef {
+        Pub {
+            vis: Public,
+            inner: FnDef {
                 name: Spanned {
                     value: "process",
                     span: Span {

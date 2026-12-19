@@ -70,6 +70,8 @@ pub enum Function {
     User {
         params: Vec<Param>,
         body: Expr,
+        /// Defining module path, restored as the active module while the body executes.
+        module: String,
         env: EnvRef,
         parallel: bool,
         /// Hot-path JIT state (spec §19.2): `@jit` forces compilation; otherwise it compiles after
@@ -80,6 +82,8 @@ pub enum Function {
         params: Vec<Param>,
         ret: Option<Type>,
         body: Block,
+        /// Defining module path, restored as the active module while the body executes.
+        module: String,
         env: EnvRef,
         /// Bytecode VM chunk cache (spec §19.5), shared by every clone of the function.
         vm: VmChunkCache,
@@ -101,6 +105,8 @@ pub enum Function {
         params: Vec<Param>,
         ret: Option<Type>,
         body: Block,
+        /// Defining module path, restored as the active module while the body executes.
+        module: String,
         env: EnvRef,
         native: Option<NativeCall>,
         level: u8,
@@ -149,6 +155,11 @@ pub struct Env {
     pub(crate) values: FxHashMap<String, Value>,
     pub(crate) funcs: FxHashMap<String, Rc<Function>>,
     pub(crate) modules: HashMap<String, HashMap<String, NamespaceItem>>,
+    /// Module namespace alias/path → canonical module key, used to resolve visibility metadata.
+    pub(crate) module_paths: HashMap<String, String>,
+    /// Classes in scope (locally defined, `from ... import`-bound, or builtin), for bare-name
+    /// `resolve_class` with visibility (spec §15.2).
+    pub(crate) classes: HashMap<String, crate::class::ClassDef>,
     pub(crate) parent: Option<EnvRef>,
 }
 
@@ -186,6 +197,8 @@ impl Env {
             values: FxHashMap::default(),
             funcs: FxHashMap::default(),
             modules: HashMap::new(),
+            module_paths: HashMap::new(),
+            classes: HashMap::new(),
             parent: Some(Rc::clone(parent)),
         }))
     }
@@ -249,6 +262,21 @@ impl Env {
         self.modules.insert(name.to_string(), items).is_some()
     }
 
+    /// Record the canonical module key behind a namespace name/alias.
+    pub(crate) fn set_module_path(&mut self, ns: &str, key: &str) {
+        self.module_paths.insert(ns.to_string(), key.to_string());
+    }
+
+    /// Canonical module key for a namespace name/alias along the scope chain.
+    pub(crate) fn module_path(&self, ns: &str) -> Option<String> {
+        if let Some(k) = self.module_paths.get(ns) {
+            return Some(k.clone());
+        }
+        self.parent
+            .as_ref()
+            .and_then(|p| p.borrow().module_path(ns))
+    }
+
     /// Resolve `module::item` (spec §15.2 qualified access).
     pub(crate) fn lookup_module_item(&self, ns_key: &str, item: &str) -> Option<NamespaceItem> {
         if let Some(m) = self.modules.get(ns_key)
@@ -259,6 +287,21 @@ impl Env {
         self.parent
             .as_ref()
             .and_then(|p| p.borrow().lookup_module_item(ns_key, item))
+    }
+
+    /// Bind a class visible by bare name in this scope (spec §15.2).
+    pub(crate) fn set_class(&mut self, name: &str, def: crate::class::ClassDef) {
+        self.classes.insert(name.to_string(), def);
+    }
+
+    /// Look up a bare class name along the scope chain.
+    pub(crate) fn get_class(&self, name: &str) -> Option<crate::class::ClassDef> {
+        if let Some(def) = self.classes.get(name) {
+            return Some(def.clone());
+        }
+        self.parent
+            .as_ref()
+            .and_then(|p| p.borrow().get_class(name))
     }
 
     pub(crate) fn bind_item(&mut self, name: &str, item: NamespaceItem) {

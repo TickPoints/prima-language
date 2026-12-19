@@ -76,6 +76,7 @@ impl Evaluator {
                     let f = Function::User {
                         params: params.clone(),
                         body: (**body).clone(),
+                        module: self.current_module.clone(),
                         env: Rc::clone(env),
                         parallel: false,
                         hot: Arc::new(HotState::new(false)),
@@ -88,6 +89,7 @@ impl Evaluator {
                 if pattern_is_refutable(pat) {
                     return crate::error::type_err("refutable pattern in `let`");
                 }
+                self.validate_pattern_visibility(pat)?;
                 let bindings = self
                     .match_pattern(env, &v, pat)
                     .ok_or_else(|| RuntimeError::Type("refutable pattern in `let`".into()))?;
@@ -114,6 +116,7 @@ impl Evaluator {
                 let f = Function::User {
                     params: params.clone(),
                     body: body.clone(),
+                    module: self.current_module.clone(),
                     env: Rc::clone(env),
                     parallel,
                     hot: Arc::new(HotState::new(force)),
@@ -147,6 +150,7 @@ impl Evaluator {
                         params: params.clone(),
                         ret: ret.clone(),
                         body: body.clone(),
+                        module: self.current_module.clone(),
                         env: Rc::clone(env),
                         vm: Rc::new(std::sync::OnceLock::new()),
                         jit: Rc::new(std::sync::OnceLock::new()),
@@ -161,8 +165,10 @@ impl Evaluator {
                 docs,
                 ..
             } => {
-                let def = self.build_class_def(name, members, docs.as_ref(), env)?;
-                self.register_class(def);
+                let def =
+                    self.build_class_def(name, members, docs.as_ref(), env, Visibility::Private)?;
+                self.register_class(def.clone());
+                env.borrow_mut().set_class(&def.name.clone(), def);
                 Ok(Flow::Continue)
             }
             Stmt::Impl {
@@ -178,6 +184,7 @@ impl Evaluator {
                             params, ret, body, ..
                         } => {
                             let def = MethodDef {
+                                module: self.current_module.clone(),
                                 params: params.clone(),
                                 ret: ret.clone(),
                                 body: Some(body.clone()),
@@ -199,6 +206,7 @@ impl Evaluator {
                                 span: body.span,
                             };
                             let def = MethodDef {
+                                module: self.current_module.clone(),
                                 params: params.clone(),
                                 ret: ret.clone(),
                                 body: Some(block),
@@ -461,6 +469,7 @@ impl Evaluator {
                 ..
             } => {
                 let v = self.eval_expr(env, value)?;
+                self.validate_pattern_visibility(pat)?;
                 if let Some(bindings) = self.match_pattern(env, &v, pat) {
                     let scope = Env::child(env);
                     for (name, val) in bindings {
@@ -492,6 +501,7 @@ impl Evaluator {
                 loop {
                     self.check_cancelled()?;
                     let v = self.eval_expr(env, value)?;
+                    self.validate_pattern_visibility(pat)?;
                     let Some(bindings) = self.match_pattern(env, &v, pat) else {
                         break;
                     };
@@ -567,7 +577,7 @@ impl Evaluator {
                 self.config.pop();
                 r
             }
-            Stmt::Pub(inner) => self.eval_stmt(env, inner),
+            Stmt::Pub { inner, .. } => self.eval_stmt(env, inner),
             Stmt::ParFor {
                 var,
                 range,

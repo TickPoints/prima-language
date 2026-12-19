@@ -45,7 +45,7 @@ fn collect_program_classes(stmt: &Stmt, known: &mut HashSet<String>) {
         Stmt::ClassDef { name, .. } => {
             known.insert(name.value.clone());
         }
-        Stmt::Pub(inner) => collect_program_classes(inner, known),
+        Stmt::Pub { inner, .. } => collect_program_classes(inner, known),
         _ => {}
     }
 }
@@ -54,7 +54,7 @@ fn collect_program_classes(stmt: &Stmt, known: &mut HashSet<String>) {
 /// signatures/members (spec §18.4), so imported stdlib types are not reported as unknown.
 fn collect_module_type_names(stmt: &Stmt, known: &mut HashSet<String>) {
     match stmt {
-        Stmt::Pub(inner) => collect_module_type_names(inner, known),
+        Stmt::Pub { inner, .. } => collect_module_type_names(inner, known),
         Stmt::FnDef {
             name, params, ret, ..
         }
@@ -174,5 +174,43 @@ pub(super) fn check_type(
             check_type(ret, known, src, errors);
         }
         _ => {}
+    }
+}
+
+/// Check a type annotation, reporting `E0062` when `Self` is used outside a class body/method
+/// (spec §4.5/§15.2, appendix C `E0062 self_outside_method`).
+pub(super) fn check_type_ctx(
+    t: &Type,
+    known: &HashSet<String>,
+    src: &str,
+    errors: &mut Vec<TypeError>,
+    span: prima_syntax::Span,
+    self_allowed: bool,
+) {
+    if !self_allowed && type_has_self(t) {
+        push_err_with_help(
+            src,
+            errors,
+            span,
+            "E0062",
+            "`Self` outside a class method".into(),
+            None,
+            Some("`Self` names the enclosing class and is only available inside a `class`".into()),
+        );
+        return;
+    }
+    check_type(t, known, src, errors);
+}
+
+fn type_has_self(t: &Type) -> bool {
+    match t {
+        Type::SelfType => true,
+        Type::Array(inner) | Type::Matrix(inner) | Type::Option(inner) => type_has_self(inner),
+        Type::Tuple(ts) => ts.iter().any(type_has_self),
+        Type::Result(a, b) => type_has_self(a) || type_has_self(b),
+        Type::Fn { params, ret } | Type::MFn { params, ret } => {
+            params.iter().any(type_has_self) || type_has_self(ret)
+        }
+        _ => false,
     }
 }

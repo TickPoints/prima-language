@@ -93,7 +93,7 @@ fn render_program(title: &str, program: &Program) -> String {
     }
     for stmt in &program.stmts {
         let (inner, is_pub) = match stmt {
-            Stmt::Pub(inner) => (&**inner, true),
+            Stmt::Pub { inner, .. } => (&**inner, true),
             other => (other, false),
         };
         if !is_definition(inner) {

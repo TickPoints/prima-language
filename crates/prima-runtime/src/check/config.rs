@@ -88,7 +88,7 @@ fn check_stmt(src: &str, stmt: &Stmt, errors: &mut Vec<TypeError>) {
             check_entries(src, entries, errors);
             check_block(src, body, errors);
         }
-        Stmt::Pub(inner) => check_stmt(src, inner, errors),
+        Stmt::Pub { inner, .. } => check_stmt(src, inner, errors),
         Stmt::Match { .. }
         | Stmt::Let { .. }
         | Stmt::Const { .. }

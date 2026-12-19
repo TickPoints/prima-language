@@ -8,7 +8,7 @@ use super::super::TypeError;
 use super::super::error::push_err_with_help;
 use super::expr::check_expr;
 use super::scope::{NameCtx, define_name};
-use super::types::check_type;
+use super::types::check_type_ctx;
 
 pub(super) fn check_block(
     src: &str,
@@ -36,9 +36,18 @@ fn check_stmt(
             ..
         } => {
             if let Some(t) = type_ann {
-                check_type(t, known, src, errors);
+                check_type_ctx(t, known, src, errors, pat_span(pat), ctx.in_method > 0);
             }
             check_expr(src, value, ctx, errors, known);
+            // Track the bound class type for member visibility checks.
+            if let Pattern::Binding(name) = pat
+                && let Some(cls) = type_ann
+                    .as_ref()
+                    .and_then(type_class_name)
+                    .or_else(|| expr_class_name(value))
+            {
+                ctx.bind_type(&name.value, &cls);
+            }
             bind_pattern(pat, ctx);
         }
         Stmt::Const {
@@ -47,8 +56,11 @@ fn check_stmt(
             value,
             ..
         } => {
-            check_type(type_ann, known, src, errors);
+            check_type_ctx(type_ann, known, src, errors, name.span, ctx.in_method > 0);
             check_expr(src, value, ctx, errors, known);
+            if let Some(cls) = type_class_name(type_ann).or_else(|| expr_class_name(value)) {
+                ctx.bind_type(&name.value, &cls);
+            }
             define_name(ctx, src, name, errors);
         }
         Stmt::FnDef {
@@ -60,7 +72,7 @@ fn check_stmt(
         } => {
             define_name(ctx, src, name, errors);
             if let Some(t) = ret {
-                check_type(t, known, src, errors);
+                check_type_ctx(t, known, src, errors, name.span, ctx.in_method > 0);
             }
             ctx.push_scope();
             ctx.fn_depth += 1;
@@ -78,7 +90,7 @@ fn check_stmt(
         } => {
             define_name(ctx, src, name, errors);
             if let Some(t) = ret {
-                check_type(t, known, src, errors);
+                check_type_ctx(t, known, src, errors, name.span, ctx.in_method > 0);
             }
             ctx.push_scope();
             ctx.fn_depth += 1;
@@ -111,7 +123,7 @@ fn check_stmt(
                                 Some("rename one of the definitions".into()),
                             );
                         }
-                        check_type(ty, known, src, errors);
+                        check_type_ctx(ty, known, src, errors, fname.span, true);
                     }
                     ClassMemberKind::Method {
                         name: mname,
@@ -132,18 +144,23 @@ fn check_stmt(
                             );
                         }
                         check_self_position(src, params, errors);
+                        ctx.in_method += 1;
+                        ctx.in_method_class.push(name.value.clone());
                         if let Some(t) = ret {
-                            check_type(t, known, src, errors);
+                            check_type_ctx(t, known, src, errors, mname.span, true);
                         }
                         ctx.push_scope();
                         ctx.fn_depth += 1;
                         ctx.bind("self", mname.span);
+                        ctx.bind_type("self", &name.value);
                         bind_params(params, ctx, src, errors, known);
                         if let Some(b) = body {
                             check_block(src, &b.stmts, ctx, errors, known);
                         }
                         ctx.fn_depth -= 1;
                         ctx.pop_scope();
+                        ctx.in_method_class.pop();
+                        ctx.in_method -= 1;
                     }
                 }
             }
@@ -283,7 +300,7 @@ fn check_stmt(
             check_block(src, &body.stmts, ctx, errors, known);
             ctx.pop_scope();
         }
-        Stmt::Pub(inner) => check_stmt(src, inner, ctx, errors, known),
+        Stmt::Pub { inner, .. } => check_stmt(src, inner, ctx, errors, known),
     }
 }
 /// `E0063 self_not_first` (spec §4.5): a method's `self` receiver must be the first parameter.
@@ -350,9 +367,84 @@ pub(super) fn bind_params(
                 );
             }
             ctx.bind(&p.name.value, p.name.span);
+            if let Some(t) = &p.type_ann
+                && let Some(cls) = type_class_name(t)
+            {
+                ctx.bind_type(&p.name.value, &cls);
+            }
         }
         if let Some(t) = &p.type_ann {
-            check_type(t, known, src, errors);
+            check_type_ctx(t, known, src, errors, p.name.span, ctx.in_method > 0);
         }
+    }
+}
+
+fn pat_span(pat: &Pattern) -> prima_syntax::Span {
+    match pat {
+        Pattern::Binding(n) => n.span,
+        Pattern::Wildcard(s) => *s,
+        Pattern::Literal(_) => prima_syntax::Span::new(0, 0),
+        Pattern::Tuple(_, _)
+        | Pattern::Array(_, _)
+        | Pattern::Struct { .. }
+        | Pattern::Variant { .. }
+        | Pattern::Range { .. }
+        | Pattern::Or(_)
+        | Pattern::Group(_) => {
+            // Best-effort: use the first binding span inside nested patterns.
+            pattern_first_span(pat).unwrap_or(prima_syntax::Span::new(0, 0))
+        }
+    }
+}
+
+fn pattern_first_span(pat: &Pattern) -> Option<prima_syntax::Span> {
+    match pat {
+        Pattern::Binding(n) => Some(n.span),
+        Pattern::Tuple(ps, _) | Pattern::Array(ps, _) | Pattern::Or(ps) => {
+            ps.iter().find_map(pattern_first_span)
+        }
+        Pattern::Struct { name, .. } => Some(name.span),
+        Pattern::Variant { span, .. } => Some(*span),
+        Pattern::Group(inner) => pattern_first_span(inner),
+        Pattern::Wildcard(s) => Some(*s),
+        _ => None,
+    }
+}
+
+/// The class named by a type annotation (`Type::User("Vec2")` -> `"Vec2"`).
+fn type_class_name(t: &prima_syntax::ast::Type) -> Option<String> {
+    match t {
+        prima_syntax::ast::Type::User(sp) => Some(sp.value.clone()),
+        _ => None,
+    }
+}
+
+/// The class name of an expression whose type is syntactically evident: struct literals and
+/// associated calls (`T::new(...)` / `mod::T::new(...)`).
+pub(super) fn expr_class_name(e: &prima_syntax::ast::Expr) -> Option<String> {
+    use prima_syntax::ast::ExprKind;
+    match &e.kind {
+        ExprKind::StructLiteral { name, .. } => Some(name.value.clone()),
+        ExprKind::Call { callee, .. } => {
+            if let ExprKind::Path { segments } = &callee.kind
+                && segments.len() >= 2
+            {
+                let last = &segments[segments.len() - 1].value;
+                // `T::new(...)` / `mod::T::new(...)`: the qualifier is the class path. `Self::x`
+                // inside a method is handled by the receiver-type lookup for `self`.
+                let _ = last;
+                let class_segs = &segments[..segments.len() - 1];
+                Some(
+                    class_segs
+                        .iter()
+                        .map(|s| s.value.as_str())
+                        .collect::<Vec<_>>()
+                        .join("::"),
+                )
+            } else {
+                None
+            }
+        }
+        _ => None,
     }
 }

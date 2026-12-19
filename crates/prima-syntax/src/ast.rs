@@ -206,7 +206,25 @@ pub enum Stmt {
         body: Block,
         span: Span,
     },
-    Pub(Box<Stmt>),
+    /// `pub` / `pub(mod)` item wrapper (spec §15.2): the visibility is kept so module export
+    /// filtering (`pub` only) and same-module `pub(mod)` access can be distinguished.
+    Pub {
+        vis: Visibility,
+        inner: Box<Stmt>,
+    },
+}
+
+/// Iteration source of a `for`/`parfor` loop (spec §11.7/§14): either an integer range
+/// `start..end [step n]` or any value implementing the iteration protocol (`Array`, `Tuple`,
+/// `Dict` keys, `Set`, `String` characters).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ForIter {
+    Range {
+        start: Expr,
+        end: Expr,
+        step: Option<Expr>,
+    },
+    Iterable(Expr),
 }
 
 /// Class member (spec §4.5): a field or a method. The outer visibility modifier comes from the parse layer.

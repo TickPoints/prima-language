@@ -452,7 +452,7 @@ fn scan_stmt(stmt: &Stmt, out: &mut std::collections::HashSet<String>) -> bool {
             false
         }
         Stmt::WithConfig { body, .. } => scan_block(body, out),
-        Stmt::Pub(inner) => scan_stmt(inner, out),
+        Stmt::Pub { inner, .. } => scan_stmt(inner, out),
     }
 }
 
@@ -465,7 +465,7 @@ mod tests {
         let prog = prima_syntax::parse(src).expect("parse");
         for stmt in &prog.stmts {
             let inner = match stmt {
-                Stmt::Pub(i) => i.as_ref(),
+                Stmt::Pub { inner: i, .. } => i.as_ref(),
                 other => other,
             };
             if let Stmt::FnDef { params, body, .. } = inner {
