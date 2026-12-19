@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-19
+
 ### Added
 
 - `for` and `parfor` now accept any iterable source (`Array`, `Tuple`, `Dict` keys, `Set`, `String`
