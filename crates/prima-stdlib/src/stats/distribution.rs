@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::f64::consts::{PI, SQRT_2};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -19,7 +20,7 @@ fn dist_dict(kind: &str, params: &[(&str, f64)]) -> Value {
     for (k, v) in params {
         m.insert(ValueKey::Str((*k).into()), num(*v));
     }
-    Value::Dict(Box::new(m))
+    Value::Dict(Arc::new(m))
 }
 
 /// Parse a distribution descriptor back into `(kind, params)`.

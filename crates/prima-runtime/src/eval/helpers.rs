@@ -338,7 +338,7 @@ pub(crate) fn unalias_array_cycles(v: &mut Value, target: &ArrayVal) {
         Value::Tuple(items) => items
             .iter_mut()
             .for_each(|it| unalias_array_cycles(it, target)),
-        Value::Dict(d) => d
+        Value::Dict(d) => std::sync::Arc::make_mut(d)
             .values_mut()
             .for_each(|it| unalias_array_cycles(it, target)),
         Value::Option(Some(inner)) | Value::Result(Ok(inner)) => {

@@ -28,6 +28,23 @@ pub(super) fn reg_index_read(
             )),
         };
     }
+    // Dict reads borrow the local map directly: cloning the key value is cheap, whereas cloning
+    // the `Value` used to clone the whole map on every lookup (quadratic in a read loop).
+    if let Some(Value::Dict(d)) = frame.slots.get(arr as usize) {
+        let index = frame.slots.get(idx as usize).cloned().unwrap_or(Value::Nil);
+        let key = prima_core::ValueKey::from_value(&index).ok_or_else(|| {
+            crate::error::attach_span(
+                RuntimeError::Unhashable {
+                    role: crate::error::HashRole::DictKey,
+                },
+                frame_span(frame),
+            )
+        })?;
+        return d
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| crate::error::attach_span(RuntimeError::MissingKey, frame_span(frame)));
+    }
     let base = frame.slots.get(arr as usize).cloned().unwrap_or(Value::Nil);
     let index = frame.slots.get(idx as usize).cloned().unwrap_or(Value::Nil);
     crate::vm::helpers::vm_index(ev, base, index)

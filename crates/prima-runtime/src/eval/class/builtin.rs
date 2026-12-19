@@ -18,6 +18,24 @@ impl Evaluator {
         args: Vec<Value>,
         backend: Option<BuiltinBackend>,
     ) -> Result<Value, RuntimeError> {
+        self.ensure_class(class)?;
+        // Fast path for a native impl active at the current `opt_level` (spec §18.4): call it
+        // without cloning the `MethodDef` (whose AST body is large) on every builtin method call.
+        let active_native = self
+            .class_defs
+            .get(class)
+            .and_then(|d| d.methods.get(name))
+            .and_then(|m| {
+                let native = m.native?;
+                (m.level == 0 || self.current_config().opt_level.tier() >= m.level)
+                    .then_some((native, m))
+            });
+        if let Some((native, _method)) = active_native {
+            let mut full = Vec::with_capacity(args.len() + 1);
+            full.push(rcv);
+            full.extend(args);
+            return native(self, &full).map_err(|e| native_method_error(class, name, e));
+        }
         let Some(method) = self.builtin_method(class, name)? else {
             let err = RuntimeError::UnknownNativeMethod {
                 class: class.to_string(),
@@ -25,7 +43,7 @@ impl Evaluator {
             };
             return Err(native_method_error(class, name, err));
         };
-        // Registered impl and/or `.pra` body: `call_method` applies the `@builtin(ON)` layering.
+        // Registered impl with a higher tier or `.pra` body: `call_method` applies the layering.
         if method.body.is_some() || method.native.is_some() {
             return self
                 .call_method(&method, rcv, args)
@@ -53,9 +71,21 @@ impl Evaluator {
                 };
                 self.call_set_method(s, name, args)
             }
-            BuiltinBackend::MutateArray => self.mutate_array(env, receiver, name, args),
-            BuiltinBackend::MutateDict => self.mutate_dict(env, receiver, name, args),
-            BuiltinBackend::MutateSet => self.mutate_set(env, receiver, name, args),
+            // Drop the receiver handle before mutating through the binding: otherwise the
+            // extra `Arc` clone makes the collection appear aliased and forces a whole-buffer
+            // copy-on-write on every mutation (spec §11.3/§11.6 value semantics).
+            BuiltinBackend::MutateArray => {
+                drop(rcv);
+                self.mutate_array(env, receiver, name, args)
+            }
+            BuiltinBackend::MutateDict => {
+                drop(rcv);
+                self.mutate_dict(env, receiver, name, args)
+            }
+            BuiltinBackend::MutateSet => {
+                drop(rcv);
+                self.mutate_set(env, receiver, name, args)
+            }
             BuiltinBackend::Char => {
                 let Value::Char(c) = &rcv else {
                     return crate::error::type_err("expected a char receiver");
@@ -438,7 +468,7 @@ impl Evaluator {
                     "symmetric_difference" => s.symmetric_difference(other).cloned().collect(),
                     _ => unreachable!(),
                 };
-                Ok(Value::Set(Box::new(out)))
+                Ok(Value::Set(Arc::new(out)))
             }
             "issubset" | "issuperset" | "isdisjoint" => {
                 arity(1)?;
@@ -455,7 +485,7 @@ impl Evaluator {
             }
             "copy" => {
                 arity(0)?;
-                Ok(Value::Set(Box::new(s.clone())))
+                Ok(Value::Set(Arc::new(s.clone())))
             }
             _ => crate::error::type_err(format!("unknown `Set` method `{name}`")),
         }

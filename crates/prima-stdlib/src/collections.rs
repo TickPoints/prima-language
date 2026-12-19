@@ -3,6 +3,8 @@
 //! `modules/{array,dict,set}.pra`. The `.pra` fallback bodies are the semantic authority; these
 //! Rust implementations must match them (the O0/O2 consistency tests enforce this).
 
+use std::sync::Arc;
+
 use prima_core::{Value, ValueKey};
 use prima_runtime::builtin;
 use prima_runtime::{Evaluator, RuntimeError, value_type_name};
@@ -40,7 +42,7 @@ fn set_symmetric_difference(_ev: &mut Evaluator, args: &[Value]) -> Result<Value
         (Some(Value::Set(a)), Some(Value::Set(b))) => {
             let out: std::collections::HashSet<ValueKey> =
                 a.symmetric_difference(b).cloned().collect();
-            Ok(Value::Set(Box::new(out)))
+            Ok(Value::Set(Arc::new(out)))
         }
         (Some(Value::Set(_)), Some(other)) => Err(RuntimeError::argument_type(
             "Set.symmetric_difference".into(),
