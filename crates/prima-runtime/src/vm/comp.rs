@@ -68,6 +68,7 @@ pub fn compile_program(ast: &Program) -> Result<VmProgram, String> {
         root.emit(Op::Const(n), 0);
     }
     root.lines.push(0);
+    root.span_ends.push(0);
     Ok(VmProgram {
         root: Rc::new(root),
         functions: comp.functions.into_iter().map(Rc::new).collect(),

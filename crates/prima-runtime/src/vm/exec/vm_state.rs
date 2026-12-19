@@ -27,19 +27,12 @@ impl<'a> Vm<'a> {
         self.frames.pop();
     }
 
-    /// Current instruction's source line for diagnostics.
-    pub(super) fn current_line(&self) -> u32 {
-        let f = self.frames.last().expect("unreachable");
-        f.chunk
-            .lines
-            .get(f.ip.saturating_sub(1))
-            .copied()
-            .unwrap_or(0)
-    }
-
-    /// Current instruction's source span (a degenerate line span) for diagnostics.
+    /// Current instruction's source span for diagnostics.
     pub(super) fn current_span(&self) -> prima_syntax::Span {
-        let l = self.current_line();
-        prima_syntax::Span::new(l, l)
+        let f = self.frames.last().expect("unreachable");
+        let i = f.ip.saturating_sub(1);
+        let start = f.chunk.lines.get(i).copied().unwrap_or(0);
+        let end = f.chunk.span_ends.get(i).copied().unwrap_or(start);
+        prima_syntax::Span::new(start, end.max(start))
     }
 }

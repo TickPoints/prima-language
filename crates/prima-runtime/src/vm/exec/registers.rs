@@ -206,11 +206,8 @@ pub(super) fn to_f64_builtin(cache: &mut Option<(u64, bool)>, env: &EnvRef) -> b
 /// Current instruction's source span for diagnostics, read from the frame directly (usable while
 /// the frame is mutably borrowed by the dispatch loop).
 pub(super) fn frame_span(f: &Frame) -> prima_syntax::Span {
-    let l = f
-        .chunk
-        .lines
-        .get(f.ip.saturating_sub(1))
-        .copied()
-        .unwrap_or(0);
-    prima_syntax::Span::new(l, l)
+    let i = f.ip.saturating_sub(1);
+    let start = f.chunk.lines.get(i).copied().unwrap_or(0);
+    let end = f.chunk.span_ends.get(i).copied().unwrap_or(start);
+    prima_syntax::Span::new(start, end.max(start))
 }

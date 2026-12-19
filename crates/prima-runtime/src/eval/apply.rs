@@ -304,7 +304,7 @@ impl Evaluator {
                             || (self.current_config().opt_level >= OptLevel::O2
                                 && c + 1 >= JIT_CALL_THRESHOLD);
                         if attempt {
-                            let compiled = self.try_compile_body(params, body, f_env);
+                            let compiled = self.try_compile_body(params, body, f_env, !hot.force);
                             let _ = hot.compiled.set(compiled);
                             if let Some(Some(f)) = hot.compiled.get() {
                                 self.path_stats.mfn_jit_hits += 1;

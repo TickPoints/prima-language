@@ -38,7 +38,7 @@ pub(crate) fn stmt_span(stmt: &Stmt) -> prima_syntax::Span {
         | Stmt::Return { span, .. }
         | Stmt::WithConfig { span, .. } => *span,
         Stmt::Expr(e) => e.span,
-        Stmt::Pub(inner) => stmt_span(inner),
+        Stmt::Pub { inner, .. } => stmt_span(inner),
     }
 }
 
@@ -551,24 +551,33 @@ pub(crate) fn did_you_mean<'a>(
     attempted: &str,
     candidates: impl Iterator<Item = &'a str>,
 ) -> Option<String> {
+    // Selection must be independent of the candidate iteration order (HashMaps have arbitrary
+    // order): ties break lexicographically, and prefix candidates prefer the longest shared prefix
+    // then the lexicographically smallest name (spec §16.4 deterministic diagnostics).
     let mut best: Option<(usize, &str)> = None;
-    let mut prefixed: Option<&str> = None;
+    let mut prefixed: Option<(usize, &str)> = None;
     for c in candidates {
         if c == attempted {
             continue;
         }
         let d = levenshtein(attempted, c);
-        if best.as_ref().is_none_or(|(bd, _)| d < *bd) {
+        let better = best.is_none_or(|(bd, bc)| (d, c) < (bd, bc));
+        if better {
             best = Some((d, c));
         }
-        if common_prefix_len(attempted, c) > 0 && prefixed.is_none() {
-            prefixed = Some(c);
+        let plen = common_prefix_len(attempted, c);
+        if plen > 0 {
+            let better_prefix = prefixed
+                .is_none_or(|(bp, bc)| (std::cmp::Reverse(plen), c) < (std::cmp::Reverse(bp), bc));
+            if better_prefix {
+                prefixed = Some((plen, c));
+            }
         }
     }
     match best {
         Some((d, c)) if d <= 2 => Some(c.to_string()),
         Some((_, c)) if common_prefix_len(attempted, c) > 0 => Some(c.to_string()),
-        _ => prefixed.map(str::to_string),
+        _ => prefixed.map(|(_, c)| c.to_string()),
     }
 }
 
@@ -885,6 +894,18 @@ pub(crate) fn syntax_errors(errors: Vec<SyntaxError>) -> RuntimeError {
 mod tests {
     use super::*;
     use prima_core::Value;
+
+    #[test]
+    fn did_you_mean_is_independent_of_candidate_order() {
+        let forward = did_you_mean("foz", ["foo", "fob", "foy"].into_iter());
+        let backward = did_you_mean("foz", ["foy", "fob", "foo"].into_iter());
+        assert_eq!(forward, Some("fob".to_string()));
+        assert_eq!(forward, backward);
+        let a = did_you_mean("abx", ["abc", "abd"].into_iter());
+        let b = did_you_mean("abx", ["abd", "abc"].into_iter());
+        assert_eq!(a, Some("abc".to_string()));
+        assert_eq!(a, b);
+    }
 
     #[test]
     fn with_notes_keeps_the_propagation_marker() {

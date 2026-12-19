@@ -221,10 +221,10 @@ impl Compiler {
                         }
                         self.compile_expr(chunk, scope, value)?;
                         if let Some(slot) = scope.slot_of(name) {
-                            chunk.emit(Op::SliceStoreLocal { slot }, 0);
+                            chunk.emit_span(Op::SliceStoreLocal { slot }, target.span);
                         } else {
                             let k = chunk.add_name(name.clone())?;
-                            chunk.emit(Op::SliceStoreName { name: k }, 0);
+                            chunk.emit_span(Op::SliceStoreName { name: k }, target.span);
                         }
                         return Ok(());
                     }
@@ -243,19 +243,19 @@ impl Compiler {
                     && let Some(i) = local_slot(scope, idx)
                 {
                     if let Some(src) = local_slot(scope, value) {
-                        chunk.emit(Op::RegIndexStore { arr, idx: i, src }, 0);
+                        chunk.emit_span(Op::RegIndexStore { arr, idx: i, src }, target.span);
                     } else if let Some(imm) = literal_imm(value) {
-                        chunk.emit(Op::RegIndexStoreImm { arr, idx: i, imm }, 0);
+                        chunk.emit_span(Op::RegIndexStoreImm { arr, idx: i, imm }, target.span);
                     } else {
                         let t = scope.alloc_temp(chunk)?;
                         self.compile_expr_into(chunk, scope, value, t)?;
-                        chunk.emit(
+                        chunk.emit_span(
                             Op::RegIndexStore {
                                 arr,
                                 idx: i,
                                 src: t,
                             },
-                            0,
+                            target.span,
                         );
                         scope.free_temp(t);
                     }
@@ -264,10 +264,10 @@ impl Compiler {
                 self.compile_expr(chunk, scope, idx)?;
                 self.compile_expr(chunk, scope, value)?;
                 if let Some(slot) = scope.slot_of(name) {
-                    chunk.emit(Op::IndexStoreLocal(slot), 0);
+                    chunk.emit_span(Op::IndexStoreLocal(slot), target.span);
                 } else {
                     let k = chunk.add_name(name.clone())?;
-                    chunk.emit(Op::IndexStoreName(k), 0);
+                    chunk.emit_span(Op::IndexStoreName(k), target.span);
                 }
                 chunk.emit(Op::Pop, 0);
                 Ok(())
@@ -585,7 +585,7 @@ impl Compiler {
                 Some(Imm::Int(v)) => v,
                 Some(Imm::Float(bits)) => {
                     let v = f64::from_bits(bits);
-                    if v.fract() != 0.0 {
+                    if v.fract() != 0.0 || (v as i64) as f64 != v {
                         return Err("VM compiler: non-integral loop step".into());
                     }
                     v as i64
@@ -597,6 +597,15 @@ impl Compiler {
         self.compile_expr_into(chunk, scope, lo, slot)?;
         let hi_slot = scope.alloc_temp(chunk)?;
         self.compile_expr_into(chunk, scope, hi, hi_slot)?;
+        // Runtime integer check for dynamic bounds (spec §14): mirrors `eval_to_i64` and
+        // normalizes integral `F64` bounds to `Small` so the loop variable is an `Integer`.
+        chunk.emit_span(
+            Op::NormalizeLoopBounds {
+                lo: slot,
+                hi: hi_slot,
+            },
+            stmt_span,
+        );
         let loop_mark = scope.mark();
         scope.define(&var.value, slot);
         let loop_start = chunk.code.len();

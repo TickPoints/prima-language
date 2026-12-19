@@ -511,9 +511,41 @@ impl Evaluator {
         params: &[Param],
         body: &Expr,
         f_env: &EnvRef,
+        automatic: bool,
     ) -> Option<Arc<prima_jit::CompiledScalar>> {
         let (dag, names) = self.body_dag(params, body, f_env).ok()?;
+        // Automatic hot-path compilation must not change observable results (spec §19.2/§10.2):
+        // the interpreter keeps transcendental applications (`sin`/`exp`/`ln`/...) and non-integer
+        // powers symbolic even for `Real` arguments, whereas the compiled path collapses them to
+        // `F64`. Only pure arithmetic bodies that evaluate to a numeric `Real` in the interpreter
+        // are eligible for automatic compilation; `@jit` and `jit(...)` remain explicit opt-ins.
+        if automatic && !self.auto_jit_eligible(dag) {
+            return None;
+        }
         prima_jit::compile_scalar(self.pool, self.builtins, dag, &names)
+    }
+
+    /// Whether an MFn body DAG is safe for automatic JIT compilation (spec §19.2): arithmetic
+    /// constants/parameters, `Add`/`Mul`, and `Pow` with an integer constant exponent only.
+    fn auto_jit_eligible(&self, dag: ExprId) -> bool {
+        match self.pool.get(dag) {
+            Some(
+                ExprData::Symbol(_)
+                | ExprData::Integer(_)
+                | ExprData::Rational(_)
+                | ExprData::Real(_),
+            ) => true,
+            Some(ExprData::Add(items) | ExprData::Mul(items)) => {
+                items.iter().all(|&it| self.auto_jit_eligible(it))
+            }
+            Some(ExprData::Pow { base, exp }) => {
+                self.auto_jit_eligible(base)
+                    && matches!(self.pool.get(exp), Some(ExprData::Integer(_)))
+            }
+            // Applications of math builtins can yield symbolic expressions in the interpreter
+            // (`sin(1.0)` stays an `Apply` node); keep them on the interpreted path.
+            Some(ExprData::Apply { .. } | ExprData::Indeterminate(_)) | None => false,
+        }
     }
 
     /// Dispatch a `Value::JitFunction(id)` call (spec §19.2): the arguments are already evaluated.

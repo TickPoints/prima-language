@@ -989,6 +989,16 @@ impl Evaluator {
         let Some(prev) = env.borrow().get_value(&acc) else {
             return Ok(None);
         };
+        // Exactness gate (spec §10.2): the closed form replaces per-iteration accumulation with one
+        // exact addition. Only exact numeric accumulators produce identical results; floating-point
+        // accumulation depends on the per-iteration rounding order.
+        let exact_accumulator = matches!(
+            &prev,
+            Value::Number(Number::Small(_) | Number::Integer(_) | Number::Rational(_))
+        );
+        if !exact_accumulator {
+            return Ok(None);
+        }
         let merged = self.eval_binary(
             BinOp::Add,
             prev,

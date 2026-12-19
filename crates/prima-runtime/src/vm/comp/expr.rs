@@ -20,7 +20,7 @@ impl Compiler {
             && segments.len() == 1
             && let Some(src) = scope.slot_of(&segments[0].value)
         {
-            chunk.emit(Op::RegMove { dst, a: src }, expr.span.start);
+            chunk.emit_span(Op::RegMove { dst, a: src }, expr.span);
             return Ok(());
         }
         // `dst = -local`.
@@ -30,7 +30,7 @@ impl Compiler {
         } = &expr.kind
             && let Some(a) = local_slot(scope, operand)
         {
-            chunk.emit(Op::RegNeg { dst, a }, expr.span.start);
+            chunk.emit_span(Op::RegNeg { dst, a }, expr.span);
             return Ok(());
         }
         // `dst = to_f64(expr)`.
@@ -41,7 +41,7 @@ impl Compiler {
             && args.len() == 1
         {
             let (a, temp) = self.operand_reg(chunk, scope, &args[0])?;
-            chunk.emit(Op::RegToF64 { dst, a }, expr.span.start);
+            chunk.emit_span(Op::RegToF64 { dst, a }, expr.span);
             if temp {
                 scope.free_temp(a);
             }
@@ -54,7 +54,7 @@ impl Compiler {
             && let Some(arr) = local_slot(scope, base)
             && let Some(idx) = local_slot(scope, e)
         {
-            chunk.emit(Op::RegIndex { dst, arr, idx }, expr.span.start);
+            chunk.emit_span(Op::RegIndex { dst, arr, idx }, expr.span);
             return Ok(());
         }
         // `dst = dst + l * r`: fused multiply-accumulate (spec §10). `l`/`r` may be locals or
@@ -73,7 +73,7 @@ impl Compiler {
         {
             let (a, ta) = self.operand_reg(chunk, scope, m1)?;
             let (b, tb) = self.operand_reg(chunk, scope, m2)?;
-            chunk.emit(Op::RegMulAdd { dst, a, b }, expr.span.start);
+            chunk.emit_span(Op::RegMulAdd { dst, a, b }, expr.span);
             if tb {
                 scope.free_temp(b);
             }
@@ -88,39 +88,39 @@ impl Compiler {
             && let Some(aop) = arith_op(op)
         {
             if let (Some(a), Some(b)) = (local_slot(scope, lhs), local_slot(scope, rhs)) {
-                chunk.emit(Op::RegBin { op: aop, dst, a, b }, expr.span.start);
+                chunk.emit_span(Op::RegBin { op: aop, dst, a, b }, expr.span);
                 return Ok(());
             }
             if let (Some(a), Some(imm)) = (local_slot(scope, lhs), literal_imm(rhs)) {
-                chunk.emit(
+                chunk.emit_span(
                     Op::RegBinImm {
                         op: aop,
                         dst,
                         a,
                         imm,
                     },
-                    expr.span.start,
+                    expr.span,
                 );
                 return Ok(());
             }
             if matches!(aop, ArithOp::Add | ArithOp::Mul)
                 && let (Some(imm), Some(b)) = (literal_imm(lhs), local_slot(scope, rhs))
             {
-                chunk.emit(
+                chunk.emit_span(
                     Op::RegBinImm {
                         op: aop,
                         dst,
                         a: b,
                         imm,
                     },
-                    expr.span.start,
+                    expr.span,
                 );
                 return Ok(());
             }
             // One side is complex: materialize it into a temporary, then combine.
             if let Some(b) = local_slot(scope, rhs) {
                 let (a, ta) = self.operand_reg(chunk, scope, lhs)?;
-                chunk.emit(Op::RegBin { op: aop, dst, a, b }, expr.span.start);
+                chunk.emit_span(Op::RegBin { op: aop, dst, a, b }, expr.span);
                 if ta {
                     scope.free_temp(a);
                 }
@@ -128,14 +128,14 @@ impl Compiler {
             }
             if let Some(imm) = literal_imm(rhs) {
                 let (a, ta) = self.operand_reg(chunk, scope, lhs)?;
-                chunk.emit(
+                chunk.emit_span(
                     Op::RegBinImm {
                         op: aop,
                         dst,
                         a,
                         imm,
                     },
-                    expr.span.start,
+                    expr.span,
                 );
                 if ta {
                     scope.free_temp(a);
@@ -144,7 +144,7 @@ impl Compiler {
             }
             if let Some(a) = local_slot(scope, lhs) {
                 let (b, tb) = self.operand_reg(chunk, scope, rhs)?;
-                chunk.emit(Op::RegBin { op: aop, dst, a, b }, expr.span.start);
+                chunk.emit_span(Op::RegBin { op: aop, dst, a, b }, expr.span);
                 if tb {
                     scope.free_temp(b);
                 }
@@ -154,14 +154,14 @@ impl Compiler {
                 && let Some(imm) = literal_imm(lhs)
             {
                 let (b, tb) = self.operand_reg(chunk, scope, rhs)?;
-                chunk.emit(
+                chunk.emit_span(
                     Op::RegBinImm {
                         op: aop,
                         dst,
                         a: b,
                         imm,
                     },
-                    expr.span.start,
+                    expr.span,
                 );
                 if tb {
                     scope.free_temp(b);
@@ -171,7 +171,7 @@ impl Compiler {
         }
         // Fallback: stack form + store.
         self.compile_expr(chunk, scope, expr)?;
-        chunk.emit(Op::SetLocalNc(dst), expr.span.start);
+        chunk.emit_span(Op::SetLocalNc(dst), expr.span);
         Ok(())
     }
 
@@ -194,7 +194,7 @@ impl Compiler {
             && let Some(idx) = local_slot(scope, e)
         {
             let t = scope.alloc_temp(chunk)?;
-            chunk.emit(Op::RegIndex { dst: t, arr, idx }, expr.span.start);
+            chunk.emit_span(Op::RegIndex { dst: t, arr, idx }, expr.span);
             return Ok((t, true));
         }
         let t = scope.alloc_temp(chunk)?;
@@ -211,23 +211,23 @@ impl Compiler {
         match &expr.kind {
             ExprKind::Literal(lit) => {
                 let c = compile_literal(chunk, lit)?;
-                chunk.emit(Op::Const(c), expr.span.start);
+                chunk.emit_span(Op::Const(c), expr.span);
                 Ok(())
             }
             ExprKind::Path { segments }
                 if segments.len() == 1 && is_bool_literal(&segments[0].value) =>
             {
                 let c = chunk.add_value(prima_core::Value::Bool(segments[0].value == "true"))?;
-                chunk.emit(Op::Const(c), expr.span.start);
+                chunk.emit_span(Op::Const(c), expr.span);
                 Ok(())
             }
             ExprKind::Path { segments } if segments.len() == 1 => {
                 let name = &segments[0].value;
                 if let Some(slot) = scope.slot_of(name) {
-                    chunk.emit(Op::LoadLocal(slot), expr.span.start);
+                    chunk.emit_span(Op::LoadLocal(slot), expr.span);
                 } else {
                     let idx = chunk.add_name(name.clone())?;
-                    chunk.emit(Op::LoadName(idx), expr.span.start);
+                    chunk.emit_span(Op::LoadName(idx), expr.span);
                 }
                 Ok(())
             }
@@ -235,32 +235,32 @@ impl Compiler {
             ExprKind::Binary { op, lhs, rhs } => {
                 self.compile_expr(chunk, scope, lhs)?;
                 self.compile_expr(chunk, scope, rhs)?;
-                chunk.emit(binary_op(op)?, expr.span.start);
+                chunk.emit_span(binary_op(op)?, expr.span);
                 Ok(())
             }
             ExprKind::Unary { op, operand } => {
                 self.compile_expr(chunk, scope, operand)?;
-                chunk.emit(unary_op(*op), expr.span.start);
+                chunk.emit_span(unary_op(*op), expr.span);
                 Ok(())
             }
             ExprKind::Self_ => {
                 // `self` is bound as the method's first parameter (spec §4.5).
                 if let Some(slot) = scope.slot_of("self") {
-                    chunk.emit(Op::LoadLocal(slot), expr.span.start);
+                    chunk.emit_span(Op::LoadLocal(slot), expr.span);
                 } else {
                     let idx = chunk.add_name("self".to_string())?;
-                    chunk.emit(Op::LoadName(idx), expr.span.start);
+                    chunk.emit_span(Op::LoadName(idx), expr.span);
                 }
                 Ok(())
             }
             ExprKind::Field { receiver, name } => {
                 self.compile_expr(chunk, scope, receiver)?;
                 let idx = chunk.add_name(name.value.clone())?;
-                chunk.emit(Op::Field { name: idx }, expr.span.start);
+                chunk.emit_span(Op::Field { name: idx }, expr.span);
                 Ok(())
             }
             ExprKind::Call { callee, args } => {
-                self.compile_call(chunk, scope, callee, args, expr.span.start)
+                self.compile_call(chunk, scope, callee, args, expr.span)
             }
             ExprKind::MethodCall {
                 receiver,
@@ -291,24 +291,24 @@ impl Compiler {
                     let argc = checked_u16(args.len(), "method arguments")?;
                     match scope.slot_of(&segments[0].value) {
                         Some(slot) => {
-                            chunk.emit(
+                            chunk.emit_span(
                                 Op::MethodLocal {
                                     name: idx,
                                     argc,
                                     slot,
                                 },
-                                expr.span.start,
+                                expr.span,
                             );
                         }
                         None => {
                             let receiver = chunk.add_name(segments[0].value.clone())?;
-                            chunk.emit(
+                            chunk.emit_span(
                                 Op::MethodName {
                                     receiver,
                                     name: idx,
                                     argc,
                                 },
-                                expr.span.start,
+                                expr.span,
                             );
                         }
                     }
@@ -320,7 +320,7 @@ impl Compiler {
                 }
                 let idx = chunk.add_name(name.value.clone())?;
                 let argc = checked_u16(args.len(), "method arguments")?;
-                chunk.emit(Op::Method { name: idx, argc }, expr.span.start);
+                chunk.emit_span(Op::Method { name: idx, argc }, expr.span);
                 Ok(())
             }
             ExprKind::Array(items) => {
@@ -328,7 +328,7 @@ impl Compiler {
                     self.compile_expr(chunk, scope, it)?;
                 }
                 let n = checked_u16(items.len(), "array elements")?;
-                chunk.emit(Op::MakeArray(n), expr.span.start);
+                chunk.emit_span(Op::MakeArray(n), expr.span);
                 Ok(())
             }
             ExprKind::Tuple(items) => {
@@ -336,7 +336,7 @@ impl Compiler {
                     self.compile_expr(chunk, scope, it)?;
                 }
                 let n = checked_u16(items.len(), "tuple elements")?;
-                chunk.emit(Op::MakeTuple(n), expr.span.start);
+                chunk.emit_span(Op::MakeTuple(n), expr.span);
                 Ok(())
             }
             ExprKind::Dict(pairs) => {
@@ -345,7 +345,7 @@ impl Compiler {
                     self.compile_expr(chunk, scope, v)?;
                 }
                 let n = checked_u16(pairs.len(), "dict entries")?;
-                chunk.emit(Op::MakeDict(n), expr.span.start);
+                chunk.emit_span(Op::MakeDict(n), expr.span);
                 Ok(())
             }
             ExprKind::Set(items) => {
@@ -353,7 +353,7 @@ impl Compiler {
                     self.compile_expr(chunk, scope, it)?;
                 }
                 let n = checked_u16(items.len(), "set elements")?;
-                chunk.emit(Op::MakeSet(n), expr.span.start);
+                chunk.emit_span(Op::MakeSet(n), expr.span);
                 Ok(())
             }
             ExprKind::Index { base, index } => {
@@ -363,7 +363,7 @@ impl Compiler {
                     && index.items.len() == 1
                     && let (Some(arr), Some(idx)) = (local_slot(scope, base), local_slot(scope, e))
                 {
-                    chunk.emit(Op::RegIndexPush { arr, idx }, expr.span.start);
+                    chunk.emit_span(Op::RegIndexPush { arr, idx }, expr.span);
                     return Ok(());
                 }
                 self.compile_expr(chunk, scope, base)?;
@@ -371,7 +371,7 @@ impl Compiler {
                     && let IndexItem::Elem(e) = &index.items[0]
                 {
                     self.compile_expr(chunk, scope, e)?;
-                    chunk.emit(Op::Index, expr.span.start);
+                    chunk.emit_span(Op::Index, expr.span);
                     return Ok(());
                 }
                 // Slices and multi-dimensional selections (spec §11.3): push one operand per element
@@ -392,7 +392,7 @@ impl Compiler {
                     }
                 }
                 let spec = chunk.add_index_spec(shapes);
-                chunk.emit(Op::IndexMulti { spec }, expr.span.start);
+                chunk.emit_span(Op::IndexMulti { spec }, expr.span);
                 Ok(())
             }
             _ => Err("VM compiler: expression unsupported".into()),
@@ -422,7 +422,7 @@ impl Compiler {
         scope: &mut Scope,
         callee: &Expr,
         args: &[Expr],
-        line: u32,
+        span: prima_syntax::Span,
     ) -> Result<(), String> {
         // Only a name callee `f(args)` is compiled; method/complex callees fall back.
         match &callee.kind {
@@ -442,7 +442,7 @@ impl Compiler {
                 }
                 let idx = chunk.add_name(name)?;
                 let argc = checked_u16(args.len(), "call arguments")?;
-                chunk.emit(Op::CallName { name: idx, argc }, line);
+                chunk.emit_span(Op::CallName { name: idx, argc }, span);
                 Ok(())
             }
             _ => Err("VM compiler: non-name callee unsupported".into()),
