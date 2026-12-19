@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 use prima_core::{Number, Value, ValueKey};
 use prima_runtime::args::Args;
@@ -161,7 +162,7 @@ fn json_to_value(v: serde_json::Value) -> Value {
                 .into_iter()
                 .map(|(k, v)| (ValueKey::Str(k), json_to_value(v)))
                 .collect();
-            Value::Dict(Box::new(d))
+            Value::Dict(Arc::new(d))
         }
     }
 }

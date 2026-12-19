@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.6] - 2026-12-19
+
+### Changed
+
+- `Dict` and `Set` now share copy-on-write storage and mutating operations update the binding in
+  place (aliases keep value semantics). Reads, writes, and mutating methods no longer clone the
+  whole collection, removing the quadratic cost of hot collection loops.
+- Builtin method calls dispatch active native implementations directly without cloning the method
+  definition, and bytecode-VM calls no longer copy string receivers into throwaway AST literals.
+- Symbolic simplification and rendering reuse shared interned expression nodes, hash pool buckets
+  with FxHash, cache builtin node ids per simplification pass, and canonicalize/order in one pass.
+
 ## [0.7.5] - 2026-12-19
 
 ### Added

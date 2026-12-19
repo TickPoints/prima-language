@@ -22,8 +22,9 @@ pub fn collapse_value(pool: &ExprPool, builtins: &BuiltinSymbols, v: &Value) -> 
 
 /// ExprDAG → number (spec §9).
 pub fn numeric_value(pool: &ExprPool, builtins: &BuiltinSymbols, id: ExprId) -> Option<Number> {
-    match pool.get(id)? {
-        ExprData::Symbol(s) => symbol_value(builtins, s),
+    let node = pool.get_shared(id)?;
+    match node.as_ref() {
+        ExprData::Symbol(s) => symbol_value(builtins, *s),
         ExprData::Integer(_) | ExprData::Rational(_) | ExprData::Real(_) => pool.const_number(id),
         ExprData::Add(items) => fold(
             items.iter().copied(),
@@ -40,8 +41,8 @@ pub fn numeric_value(pool: &ExprPool, builtins: &BuiltinSymbols, id: ExprId) -> 
             builtins,
         ),
         ExprData::Pow { base, exp } => {
-            let b = numeric_value(pool, builtins, base)?;
-            let e = numeric_value(pool, builtins, exp)?;
+            let b = numeric_value(pool, builtins, *base)?;
+            let e = numeric_value(pool, builtins, *exp)?;
             match b.pow(&e) {
                 Some(r) => Some(r),
                 None => Some(Number::Real(Real::F64(
@@ -49,7 +50,7 @@ pub fn numeric_value(pool: &ExprPool, builtins: &BuiltinSymbols, id: ExprId) -> 
                 ))),
             }
         }
-        ExprData::Apply { f, args } => apply_value(pool, builtins, f, &args),
+        ExprData::Apply { f, args } => apply_value(pool, builtins, *f, args),
         ExprData::Indeterminate(_) => None,
     }
 }

@@ -9,6 +9,7 @@ fn eval(src: &str) -> Value {
 }
 
 fn eval_fmt(src: &str) -> String {
+    prima_stdlib::init();
     let mut ev = Evaluator::new();
     let v = ev.eval_value(src).expect("eval failed");
     ev.format_value(&v)

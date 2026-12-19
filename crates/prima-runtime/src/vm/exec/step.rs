@@ -1,5 +1,7 @@
 //! Single-instruction execution and evaluator-backed VM operations (spec §19.5).
 
+use std::sync::Arc;
+
 use prima_core::{Number, Value};
 use prima_syntax::ast::BinOp as AstBinOp;
 
@@ -196,7 +198,7 @@ impl Evaluator {
                         set.insert(k);
                     }
                 }
-                vm.stack.push(Value::Set(Box::new(set)));
+                vm.stack.push(Value::Set(Arc::new(set)));
                 Ok(())
             }
             Op::MakeDict(n) => {
@@ -208,7 +210,7 @@ impl Evaluator {
                         dict.insert(k, pair[1].clone());
                     }
                 }
-                vm.stack.push(Value::Dict(Box::new(dict)));
+                vm.stack.push(Value::Dict(Arc::new(dict)));
                 Ok(())
             }
             Op::Field { name } => {

@@ -252,7 +252,7 @@ impl Evaluator {
                     };
                     let base_v = self.eval_expr(env, base)?;
                     match base_v {
-                        Value::Dict(mut d) => {
+                        Value::Dict(d) => {
                             if index.items.len() != 1 {
                                 return crate::error::type_err(
                                     "multi-dimensional indexing is not supported yet",
@@ -286,8 +286,21 @@ impl Evaluator {
                                     v,
                                 )?,
                             };
-                            d.insert(key, merged);
-                            self.write_back(env, &name, Value::Dict(d));
+                            // Drop the read handle so the binding's map is uniquely owned when
+                            // possible (copy-on-write on `Arc::make_mut`, spec §11.6 value semantics).
+                            drop(d);
+                            let mut ok = false;
+                            env.borrow_mut().update_value(&name, |slot| {
+                                if let Value::Dict(d) = slot {
+                                    std::sync::Arc::make_mut(d).insert(key, merged);
+                                    ok = true;
+                                }
+                            });
+                            if !ok {
+                                return crate::error::type_err(
+                                    "assignment target must be an array or dict",
+                                );
+                            }
                             return Ok(Flow::Continue);
                         }
                         Value::Array(a) => {

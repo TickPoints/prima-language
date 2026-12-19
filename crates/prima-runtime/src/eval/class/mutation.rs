@@ -170,16 +170,18 @@ impl Evaluator {
             ExprKind::Path { segments } if segments.len() == 1 => segments[0].value.clone(),
             _ => return crate::error::type_err("cannot mutate a temporary value"),
         };
-        let cur = env
-            .borrow()
-            .get_value(&var)
-            .ok_or_else(|| RuntimeError::UnknownVariable { name: var.clone() })?;
-        let Value::Dict(mut d) = cur else {
-            return crate::error::type_err("expected a dict binding");
-        };
-        let out = self.mutate_dict_handle(&mut d, name, args)?;
-        self.write_back(env, &var, Value::Dict(d));
-        Ok(out)
+        match env.borrow().get_value(&var) {
+            Some(Value::Dict(_)) => {}
+            Some(_) => return crate::error::type_err("expected a dict binding"),
+            None => return Err(RuntimeError::UnknownVariable { name: var.clone() }),
+        }
+        let mut out: Option<Result<Value, RuntimeError>> = None;
+        env.borrow_mut().update_value(&var, |slot| {
+            if let Value::Dict(d) = slot {
+                out = Some(self.mutate_dict_handle(d, name, args));
+            }
+        });
+        out.unwrap_or_else(|| Err(RuntimeError::UnknownVariable { name: var.clone() }))
     }
 
     /// Apply a mutating `Dict` method to an already-resolved map (spec §11.6). Shared by the
@@ -187,10 +189,11 @@ impl Evaluator {
     /// mutates a local slot or an environment binding in place).
     pub(crate) fn mutate_dict_handle(
         &self,
-        d: &mut HashMap<ValueKey, Value>,
+        d: &mut std::sync::Arc<HashMap<ValueKey, Value>>,
         name: &str,
         args: Vec<Value>,
     ) -> Result<Value, RuntimeError> {
+        let d = std::sync::Arc::make_mut(d);
         let arity = |n: usize| -> Result<(), RuntimeError> {
             if args.len() == n {
                 Ok(())
@@ -234,7 +237,7 @@ impl Evaluator {
                     d.insert(k.clone(), v.clone());
                 }
                 // `d.update(other)` returns the merged dict (spec §11.6 example `let dd = d.update(…)`).
-                Value::Dict(Box::new(d.clone()))
+                Value::Dict(Arc::new(d.clone()))
             }
             "setdefault" => {
                 // Python `dict.setdefault`: return the value for `key`, inserting `default` when absent.
@@ -273,26 +276,29 @@ impl Evaluator {
             ExprKind::Path { segments } if segments.len() == 1 => segments[0].value.clone(),
             _ => return crate::error::type_err("cannot mutate a temporary value"),
         };
-        let cur = env
-            .borrow()
-            .get_value(&var)
-            .ok_or_else(|| RuntimeError::UnknownVariable { name: var.clone() })?;
-        let Value::Set(mut s) = cur else {
-            return crate::error::type_err("expected a set binding");
-        };
-        let out = self.mutate_set_handle(&mut s, name, args)?;
-        self.write_back(env, &var, Value::Set(s));
-        Ok(out)
+        match env.borrow().get_value(&var) {
+            Some(Value::Set(_)) => {}
+            Some(_) => return crate::error::type_err("expected a set binding"),
+            None => return Err(RuntimeError::UnknownVariable { name: var.clone() }),
+        }
+        let mut out: Option<Result<Value, RuntimeError>> = None;
+        env.borrow_mut().update_value(&var, |slot| {
+            if let Value::Set(s) = slot {
+                out = Some(self.mutate_set_handle(s, name, args));
+            }
+        });
+        out.unwrap_or_else(|| Err(RuntimeError::UnknownVariable { name: var.clone() }))
     }
 
     /// Apply a mutating `Set` method to an already-resolved set (spec §11.6). Shared by the AST
     /// write-back path and the bytecode VM's in-place slot/binding mutation.
     pub(crate) fn mutate_set_handle(
         &self,
-        s: &mut HashSet<ValueKey>,
+        s: &mut std::sync::Arc<HashSet<ValueKey>>,
         name: &str,
         args: Vec<Value>,
     ) -> Result<Value, RuntimeError> {
+        let s = std::sync::Arc::make_mut(s);
         let arity = |n: usize| -> Result<(), RuntimeError> {
             if args.len() == n {
                 Ok(())

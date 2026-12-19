@@ -5,8 +5,10 @@
 //! (index reads/writes, class/builtin method dispatch, unary negation) and therefore produce
 //! identical results to the interpreter.
 
+use std::sync::Arc;
+
 use prima_core::Value;
-use prima_syntax::ast::{Expr, ExprKind, Literal, Spanned, StringQuote, UnOp};
+use prima_syntax::ast::{Expr, ExprKind, Spanned, UnOp};
 
 use crate::error::RuntimeError;
 use crate::eval::{EnvRef, EvalBackend, Evaluator};
@@ -111,7 +113,7 @@ pub(crate) fn vm_index_store(
                     role: crate::error::HashRole::DictKey,
                 }
             })?;
-            d.insert(key, value);
+            Arc::make_mut(d).insert(key, value);
             Ok(())
         }
         other => Err(crate::error::RuntimeError::InvalidIndex {
@@ -273,21 +275,15 @@ fn builtin_class(v: &Value) -> &'static str {
 
 /// Build a synthetic receiver expression carrying `span` for `dispatch_builtin_method` (which uses the
 /// expression for span-annotated diagnostics and env-consuming mutating methods).
-fn synthetic_receiver_expr(receiver: &Value, span: prima_syntax::Span) -> Expr {
-    let kind = match receiver {
-        Value::String(s) => ExprKind::Literal(Literal::String {
-            value: s.to_string(),
-            quote: StringQuote::Double,
-            raw: false,
-        }),
-        Value::Bool(b) => ExprKind::Literal(Literal::Bool(*b)),
-        Value::Char(c) => ExprKind::Literal(Literal::Char(*c)),
-        _ => ExprKind::Path {
-            segments: vec![Spanned {
-                value: "_vm_rcv".into(),
-                span,
-            }],
-        },
+fn synthetic_receiver_expr(_receiver: &Value, span: prima_syntax::Span) -> Expr {
+    // Only the span matters here: builtin-class dispatch receives the receiver value directly,
+    // and mutating collection methods resolve a single-segment path in the environment. Avoid
+    // copying a string receiver into a throwaway AST literal on every method call.
+    let kind = ExprKind::Path {
+        segments: vec![Spanned {
+            value: "_vm_rcv".into(),
+            span,
+        }],
     };
     Expr { kind, span }
 }

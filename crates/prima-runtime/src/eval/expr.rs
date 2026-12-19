@@ -170,7 +170,7 @@ impl Evaluator {
                         })?;
                     d.insert(key, self.eval_expr(env, v)?);
                 }
-                Ok(Value::Dict(Box::new(d)))
+                Ok(Value::Dict(Arc::new(d)))
             }
             ExprKind::Set(items) => {
                 let mut s: HashSet<ValueKey> = HashSet::new();
@@ -181,7 +181,7 @@ impl Evaluator {
                     })?;
                     s.insert(key);
                 }
-                Ok(Value::Set(Box::new(s)))
+                Ok(Value::Set(Arc::new(s)))
             }
             ExprKind::Comprehension {
                 kind,
@@ -251,7 +251,7 @@ impl Evaluator {
                     })?;
                     s.insert(key);
                 }
-                Ok(Value::Set(Box::new(s)))
+                Ok(Value::Set(Arc::new(s)))
             }
             CompKind::Dict => {
                 let mut d: HashMap<ValueKey, Value> = HashMap::new();
@@ -265,7 +265,7 @@ impl Evaluator {
                         })?;
                     d.insert(key, pair[1].clone());
                 }
-                Ok(Value::Dict(Box::new(d)))
+                Ok(Value::Dict(Arc::new(d)))
             }
         }
     }
@@ -536,7 +536,7 @@ impl Evaluator {
             BinOp::Difference => x.difference(&y).cloned().collect(),
             _ => unreachable!(),
         };
-        Ok(Value::Set(Box::new(out)))
+        Ok(Value::Set(Arc::new(out)))
     }
 
     /// Value equality used by membership/count/index (spec §11.3): numbers compare through the

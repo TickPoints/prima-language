@@ -835,3 +835,46 @@ fn parity_f64_accumulation_ignores_closed_form() {
         "F64 accumulation must be bit-identical"
     );
 }
+
+#[test]
+fn parity_collection_value_semantics_and_in_place_mutation() {
+    // Dict/Set share the copy-on-write representation with arrays (spec §11.3/§11.6): aliases keep
+    // their old contents and mutating methods update the binding in place. Also exercises the
+    // `Dict`/`Set`/`Array` mutating-method fast paths on all three engines.
+    let cases = [
+        (
+            "dict alias index assign",
+            "let mut a = {\"x\": 1};\nlet mut b = a;\nb[\"y\"] = 2;\n(len(a), len(b), b[\"y\"])",
+        ),
+        (
+            "dict alias insert",
+            "let mut a = {\"x\": 1};\nlet mut b = a;\nb.insert(\"y\", 2);\n(len(a), len(b))",
+        ),
+        (
+            "dict compound assign",
+            "let mut d = {\"k\": 1};\nd[\"k\"] += 4;\nd[\"k\"]",
+        ),
+        (
+            "set alias add",
+            "let mut s = {1};\nlet mut t = s;\nt.add(2);\n(len(s), len(t))",
+        ),
+        (
+            "array in-place push",
+            "let mut a = [1];\na.push(2);\nlen(a)",
+        ),
+    ];
+    for (label, src) in cases {
+        assert_parity(label, src, "");
+    }
+    let (ast, _, _) = assert_parity("dict alias insert value", cases[1].1, "");
+    assert_eq!(
+        ast.value,
+        Some(Value::Tuple(
+            vec![
+                Value::Number(Number::from(1)),
+                Value::Number(Number::from(2)),
+            ]
+            .into()
+        ))
+    );
+}

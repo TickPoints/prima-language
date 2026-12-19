@@ -154,8 +154,8 @@ pub enum Value {
     Array(ArrayVal),
     // `Dict`/`Set` are boxed: the 48-byte `HashMap`/`HashSet` headers would otherwise dominate
     // this enum's size on the interpreter/VM hot path; the boxed handle keeps `Value` compact.
-    Dict(Box<HashMap<ValueKey, Value>>),
-    Set(Box<HashSet<ValueKey>>),
+    Dict(Arc<HashMap<ValueKey, Value>>),
+    Set(Arc<HashSet<ValueKey>>),
     Expr(ExprId),
     Symbol(u32),
     Indeterminate(IndeterminateForm),
@@ -533,7 +533,7 @@ mod tests {
     fn dict_and_set_hold_hashable_keys() {
         let mut m = HashMap::new();
         m.insert(ValueKey::Str("a".into()), Value::Number(Number::from(1)));
-        let Value::Dict(d) = Value::Dict(Box::new(m)) else {
+        let Value::Dict(d) = Value::Dict(Arc::new(m)) else {
             unreachable!()
         };
         assert_eq!(
@@ -545,7 +545,7 @@ mod tests {
         s.insert(ValueKey::Int(1));
         s.insert(ValueKey::Int(1));
         s.insert(ValueKey::Float(2.5f64.to_bits()));
-        let Value::Set(s) = Value::Set(Box::new(s)) else {
+        let Value::Set(s) = Value::Set(Arc::new(s)) else {
             unreachable!()
         };
         assert_eq!(s.len(), 2);

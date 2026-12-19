@@ -13,6 +13,7 @@ use std::fs;
 use std::io::IsTerminal;
 use std::path::Path;
 use std::process::{Command, ExitStatus};
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
@@ -346,7 +347,7 @@ fn fs_metadata(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeErro
             Value::Number(Number::Real(Real::F64(secs))),
         );
     }
-    Ok(ok(Value::Dict(Box::new(map))))
+    Ok(ok(Value::Dict(Arc::new(map))))
 }
 
 // ——— sys::term (spec §18.6) ———
@@ -386,7 +387,7 @@ fn term_size(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError>
         ValueKey::Str("cols".into()),
         Value::Number(Number::Integer(Box::new(BigInt::from(cols)))),
     );
-    Ok(Value::Dict(Box::new(map)))
+    Ok(Value::Dict(Arc::new(map)))
 }
 
 fn term_is_tty(_ev: &mut Evaluator, args: &[Value]) -> Result<Value, RuntimeError> {
